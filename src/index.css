@@ -1,5 +1,6 @@
 @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-sans: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
@@ -29,11 +30,29 @@
   }
 }
 
-/* Custom terminal background styling */
+/* Custom terminal background styling (dual-theme) */
+:root {
+  --scrollbar-track: #EEF2F7;
+  --scrollbar-thumb: #CBD5E1;
+  --scrollbar-thumb-hover: #94A3B8;
+}
+
+.dark {
+  --scrollbar-track: #0D0D0D;
+  --scrollbar-thumb: #1F2937;
+  --scrollbar-thumb-hover: #374151;
+}
+
 body {
-  background-color: #0A0A0A;
-  color: #E5E7EB;
+  background-color: #F4F6FA;
+  color: #0F172A;
   font-family: var(--font-sans);
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.dark body {
+  background-color: #05060A;
+  color: #E5E7EB;
 }
 
 /* Blinking cursor animation */
@@ -52,12 +71,12 @@ body {
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #0D0D0D;
+  background: var(--scrollbar-track);
 }
 ::-webkit-scrollbar-thumb {
-  background: #1F2937;
+  background: var(--scrollbar-thumb);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #374151;
+  background: var(--scrollbar-thumb-hover);
 }

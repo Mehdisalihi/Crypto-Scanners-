@@ -58,6 +58,28 @@
         "createdAt": { "type": "string" }
       },
       "required": ["id", "uid", "tokenAddress", "symbol", "chainId", "createdAt"]
+    },
+    "PriceAlert": {
+      "title": "PriceAlert",
+      "description": "Custom price threshold alert for a crypto token or market index",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128 },
+        "pairAddress": { "type": "string", "maxLength": 160 },
+        "tokenAddress": { "type": "string", "maxLength": 160 },
+        "symbol": { "type": "string", "maxLength": 32 },
+        "name": { "type": "string", "maxLength": 100 },
+        "chainId": { "type": "string", "maxLength": 40 },
+        "targetPrice": { "type": "number" },
+        "initialPrice": { "type": "number" },
+        "condition": { "type": "string", "enum": ["above", "below"] },
+        "status": { "type": "string", "enum": ["active", "triggered"] },
+        "triggeredAt": { "type": "string", "maxLength": 64 },
+        "triggeredPrice": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "uid", "pairAddress", "tokenAddress", "symbol", "name", "chainId", "targetPrice", "initialPrice", "condition", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -76,6 +98,10 @@
     "/savedTokens/{savedTokenId}": {
       "schema": "SavedToken",
       "description": "Saved and watched tokens"
+    },
+    "/priceAlerts/{alertId}": {
+      "schema": "PriceAlert",
+      "description": "User custom price threshold alerts"
     }
   }
 }

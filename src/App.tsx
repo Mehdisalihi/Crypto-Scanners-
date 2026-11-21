@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Search, 
   TrendingUp, 
@@ -29,10 +29,20 @@ import {
   Smartphone,
   Menu,
   X,
-  ArrowRight
+  ArrowRight,
+  Trash2,
+  TrendingDown,
+  BellRing,
+  Landmark,
+  ExternalLink,
+  SlidersHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Sun,
+  Moon
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { db, auth } from './firebase';
+import { db, auth, OperationType, handleFirestoreError } from './firebase';
 import { 
   signInWithEmailAndPassword, 
   createUserWithEmailAndPassword, 
@@ -53,7 +63,7 @@ import {
   deleteDoc
 } from 'firebase/firestore';
 import { translations } from './translations';
-import { TokenPair, PumpScoreMetrics, AppUser, Language } from './types';
+import { TokenPair, PumpScoreMetrics, AppUser, Language, PriceAlert } from './types';
 
 // Custom high-fidelity SVGs for screenshot-matching coins
 const FrogIcon = () => (
@@ -151,26 +161,114 @@ const renderTokenIcon = (symbol: string) => {
   return null;
 };
 
+const KNOWN_TOKEN_ICONS: Record<string, string> = {
+  BTC: 'https://coin-images.coingecko.com/coins/images/1/large/bitcoin.png',
+  ETH: 'https://coin-images.coingecko.com/coins/images/279/large/ethereum.png',
+  SOL: 'https://coin-images.coingecko.com/coins/images/4128/large/solana.png',
+  BNB: 'https://coin-images.coingecko.com/coins/images/825/large/bnb-icon2_2x.png',
+  XRP: 'https://coin-images.coingecko.com/coins/images/44/large/xrp-symbol-white-128.png',
+  DOGE: 'https://coin-images.coingecko.com/coins/images/5/large/dogecoin.png',
+};
+
+const AVATAR_GRADIENTS = [
+  'from-emerald-500/20 to-teal-500/30 dark:from-emerald-500/25 dark:to-teal-900/50 border-emerald-400/50 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300',
+  'from-amber-500/20 to-orange-500/30 dark:from-amber-500/25 dark:to-orange-900/50 border-amber-400/50 dark:border-amber-500/40 text-amber-700 dark:text-amber-300',
+  'from-sky-500/20 to-blue-500/30 dark:from-sky-500/25 dark:to-blue-900/50 border-sky-400/50 dark:border-sky-500/40 text-sky-700 dark:text-sky-300',
+  'from-purple-500/20 to-indigo-500/30 dark:from-purple-500/25 dark:to-indigo-900/50 border-purple-400/50 dark:border-purple-500/40 text-purple-700 dark:text-purple-300',
+  'from-rose-500/20 to-pink-500/30 dark:from-rose-500/25 dark:to-pink-900/50 border-rose-400/50 dark:border-rose-500/40 text-rose-700 dark:text-rose-300',
+  'from-cyan-500/20 to-slate-500/30 dark:from-cyan-500/25 dark:to-slate-900/50 border-cyan-400/50 dark:border-cyan-500/40 text-cyan-700 dark:text-cyan-300',
+];
+
+const TokenAvatar = ({
+  symbol,
+  imageUrl,
+  size = 'md',
+  className = '',
+}: {
+  symbol: string;
+  imageUrl?: string | null;
+  size?: 'xs' | 'sm' | 'md' | 'lg';
+  className?: string;
+}) => {
+  const cleanSym = (symbol || 'TOK').toUpperCase().trim();
+  const resolvedUrl = imageUrl || KNOWN_TOKEN_ICONS[cleanSym] || undefined;
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [resolvedUrl]);
+
+  const sizeClass =
+    size === 'xs'
+      ? 'w-4 h-4 sm:w-5 sm:h-5 rounded sm:rounded-md text-[7px] sm:text-[8px]'
+      : size === 'sm'
+      ? 'w-5 h-5 sm:w-7 sm:h-7 rounded-md sm:rounded-lg text-[8px] sm:text-[10px]'
+      : size === 'lg'
+      ? 'w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl text-[10px] sm:text-xs'
+      : 'w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl text-[9px] sm:text-[11px]';
+
+  if (resolvedUrl && !imgFailed) {
+    return (
+      <div
+        className={`${sizeClass} bg-slate-100 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#22283A] overflow-hidden flex items-center justify-center shrink-0 shadow-sm ${className}`}
+      >
+        <img
+          src={resolvedUrl}
+          alt={cleanSym}
+          className="w-full h-full object-cover"
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          onError={() => setImgFailed(true)}
+        />
+      </div>
+    );
+  }
+
+  const customSvg = renderTokenIcon(cleanSym);
+  if (customSvg) {
+    return (
+      <div className={`${sizeClass} overflow-hidden flex items-center justify-center shrink-0 [&>svg]:w-full [&>svg]:h-full ${className}`}>
+        {customSvg}
+      </div>
+    );
+  }
+
+  let hash = 0;
+  for (let i = 0; i < cleanSym.length; i++) {
+    hash = (hash * 31 + cleanSym.charCodeAt(i)) >>> 0;
+  }
+  const palette = AVATAR_GRADIENTS[hash % AVATAR_GRADIENTS.length];
+  const label = cleanSym.length <= 3 ? cleanSym : cleanSym.slice(0, 2);
+
+  return (
+    <div
+      className={`${sizeClass} bg-gradient-to-br ${palette} border flex items-center justify-center font-extrabold font-mono tracking-tight shrink-0 select-none ${className}`}
+    >
+      {label}
+    </div>
+  );
+};
+
 // Compact, high-fidelity Risk Badge component matching the screenshot
 const RiskBadge = ({ risk }: { risk: 'HIGH' | 'SAFE' }) => {
   if (risk === 'HIGH') {
     return (
-      <div className="inline-flex flex-col items-center justify-center px-1.5 py-0.5 rounded bg-red-950/20 border border-red-500/30 min-w-[50px] leading-tight select-none">
-        <span className="text-[7px] uppercase tracking-wider text-red-400/80 font-extrabold flex items-center gap-0.5">
+      <div className="inline-flex flex-col items-center justify-center px-1 sm:px-1.5 py-0.5 rounded bg-red-50 dark:bg-red-950/20 border border-red-300 dark:border-red-500/30 min-w-[40px] sm:min-w-[50px] leading-tight select-none">
+        <span className="text-[6.5px] sm:text-[7px] uppercase tracking-wider text-red-600/90 dark:text-red-400/80 font-extrabold flex items-center gap-0.5">
           ⚠️ RISK
         </span>
-        <span className="font-sans text-[9px] font-black uppercase text-red-500">
+        <span className="font-sans text-[8px] sm:text-[9px] font-black uppercase text-red-600 dark:text-red-500">
           HIGH
         </span>
       </div>
     );
   }
   return (
-    <div className="inline-flex flex-col items-center justify-center px-1.5 py-0.5 rounded bg-emerald-950/20 border border-emerald-500/30 min-w-[50px] leading-tight select-none">
-      <span className="text-[7px] uppercase tracking-wider text-emerald-400/80 font-extrabold flex items-center gap-0.5">
+    <div className="inline-flex flex-col items-center justify-center px-1 sm:px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-300 dark:border-emerald-500/30 min-w-[40px] sm:min-w-[50px] leading-tight select-none">
+      <span className="text-[6.5px] sm:text-[7px] uppercase tracking-wider text-emerald-700/90 dark:text-emerald-400/80 font-extrabold flex items-center gap-0.5">
         🛡️ RISK
       </span>
-      <span className="font-sans text-[9px] font-black uppercase text-emerald-400">
+      <span className="font-sans text-[8px] sm:text-[9px] font-black uppercase text-emerald-700 dark:text-emerald-400">
         SAFE
       </span>
     </div>
@@ -227,6 +325,26 @@ export default function App() {
   const t = translations[lang];
   const isRTL = lang === 'ar';
 
+  // Theme State (Light / Clarity vs Dark)
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('cs_theme');
+      if (saved === 'light' || saved === 'dark') return saved;
+    }
+    return 'dark';
+  });
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('dark', theme === 'dark');
+    }
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('cs_theme', theme);
+    }
+  }, [theme]);
+
+  const toggleTheme = () => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+
   // Dynamic state for PRO status, defaulting to true to unlock premium features for free
   const [isProUnlocked, setIsProUnlocked] = useState(true);
 
@@ -240,29 +358,80 @@ export default function App() {
   const [showAuthModal, setShowAuthModal] = useState(false);
 
   // Layout Tab State
-  const [activeSidebarTab, setActiveSidebarTab] = useState<'live-signals' | 'watchlist' | 'reports' | 'portfolio' | 'referral' | 'profile'>('live-signals');
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [activeSidebarTab, setActiveSidebarTab] = useState<'live-signals' | 'smart-money' | 'watchlist' | 'alerts' | 'reports' | 'portfolio' | 'referral' | 'profile'>('live-signals');
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
   // Filters State
-  const [activeChainFilter, setActiveChainFilter] = useState<'all' | 'new' | 'solana' | 'bsc' | 'base' | 'eth'>('all');
-  const [activeScoreFilter, setActiveScoreFilter] = useState<'all' | '60' | '70' | '80'>('all');
+  const [activeChainFilter, setActiveChainFilter] = useState<'all' | 'cex' | 'new' | 'solana' | 'bsc' | 'base' | 'eth'>('all');
+  const [activeExchangeFilter, setActiveExchangeFilter] = useState<'all' | 'Binance' | 'OKX' | 'Bybit' | 'KuCoin'>('all');
+  const [activeScoreFilter, setActiveScoreFilter] = useState<'all' | '60' | '70' | '80' | '90'>('all');
 
-  // Scan & Token State
+  // Scan & Unified Search State
   const [scanQuery, setScanQuery] = useState('');
+  const [unifiedSearchResults, setUnifiedSearchResults] = useState<Array<{ pair: TokenPair; metrics: PumpScoreMetrics }>>([]);
+  const [isSearchingUnified, setIsSearchingUnified] = useState(false);
+  const [showSidebarSearchDropdown, setShowSidebarSearchDropdown] = useState(false);
+  const [showMainSearchDropdown, setShowMainSearchDropdown] = useState(false);
+  const [cexCatalogSize, setCexCatalogSize] = useState<number>(0);
   const [isScanning, setIsScanning] = useState(false);
   const [scanError, setScanError] = useState('');
   const [scanLogs, setScanLogs] = useState<string[]>([]);
   const [activeToken, setActiveToken] = useState<{ pair: TokenPair; metrics: PumpScoreMetrics } | null>(null);
   const [recentScans, setRecentScans] = useState<Array<{ pair: TokenPair; metrics: PumpScoreMetrics }>>([]);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const pinnedTokensRef = useRef<Record<string, { pair: TokenPair; metrics: PumpScoreMetrics }>>({});
 
   // Live Scanner Feed / Trending State
   const [trendingTokens, setTrendingTokens] = useState<Array<{ pair: TokenPair; metrics: PumpScoreMetrics }>>([]);
   const [isRefreshingTrending, setIsRefreshingTrending] = useState(false);
   const [marketIndices, setMarketIndices] = useState<any[]>([]);
+  const [liveTick, setLiveTick] = useState<number>(0);
+  const [lastStreamTime, setLastStreamTime] = useState<string>('');
+  const [isLiveStreamConnected, setIsLiveStreamConnected] = useState<boolean>(false);
+  const [newTokensCount, setNewTokensCount] = useState<number>(0);
+  const [latestNewToken, setLatestNewToken] = useState<{ symbol: string; name: string; chainId: string; pairAddress: string; discoveredAt: number } | null>(null);
+  const [indexTickDir, setIndexTickDir] = useState<Record<string, 'up' | 'down' | 'flat'>>({});
+  const [tokenTickDir, setTokenTickDir] = useState<Record<string, 'up' | 'down' | 'flat'>>({});
+  const prevIndexPricesRef = useRef<Record<string, number>>({});
+  const prevTokenPricesRef = useRef<Record<string, number>>({});
+  const highScoreHistoryRef = useRef<Array<{ ts: number; score: number }>>([]);
+  const [highScoreTrend, setHighScoreTrend] = useState<{
+    currentScore: number;
+    avg1m: number;
+    delta: number;
+    direction: 'up' | 'down' | 'flat';
+  }>({
+    currentScore: 0,
+    avg1m: 0,
+    delta: 0,
+    direction: 'flat',
+  });
 
   // Watchlist State (Firestore)
   const [watchlist, setWatchlist] = useState<Array<{ id: string; pair: TokenPair; metrics: PumpScoreMetrics }>>([]);
+
+  // Price Threshold Alerts State (Firestore)
+  const [priceAlerts, setPriceAlerts] = useState<PriceAlert[]>([]);
+  const [alertsEnabled, setAlertsEnabled] = useState<boolean>(true);
+  const [notificationPermission, setNotificationPermission] = useState<'default' | 'granted' | 'denied' | 'unsupported'>(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      return Notification.permission;
+    }
+    return 'unsupported';
+  });
+  const [triggeredBanner, setTriggeredBanner] = useState<PriceAlert | null>(null);
+  const [drawerAlertTarget, setDrawerAlertTarget] = useState<string>('');
+  const [drawerAlertCondition, setDrawerAlertCondition] = useState<'above' | 'below'>('above');
+  const [isSavingAlert, setIsSavingAlert] = useState<boolean>(false);
+  const [alertFormAssetKey, setAlertFormAssetKey] = useState<string>('INDEX:BTC');
+  const [alertFormTarget, setAlertFormTarget] = useState<string>('');
+  const [alertFormCondition, setAlertFormCondition] = useState<'above' | 'below'>('above');
+  const triggeringAlertIdsRef = useRef<Set<string>>(new Set());
+  const [showHighSignalAlertModal, setShowHighSignalAlertModal] = useState<boolean>(false);
+  const [highSignalModalPairAddr, setHighSignalModalPairAddr] = useState<string>('');
+  const [highSignalModalTarget, setHighSignalModalTarget] = useState<string>('');
+  const [highSignalModalCondition, setHighSignalModalCondition] = useState<'above' | 'below'>('above');
 
   // Gemini AI Analysis State
   const [aiAnalysis, setAiAnalysis] = useState<string>('');
@@ -381,75 +550,404 @@ export default function App() {
     "Synthesizing Pump Confidence Vector metrics..."
   ];
 
-  // Load Initial Live Feed
+  // Apply live 1-second snapshot (from SSE or fallback poll)
+  const applyLiveSnapshot = (payload: {
+    tick?: number;
+    updatedAt?: number;
+    indices?: any[];
+    tokens?: Array<{ pair: TokenPair; metrics: PumpScoreMetrics }>;
+    newTokensCount?: number;
+    latestNewToken?: any;
+  }) => {
+    if (typeof payload.tick === 'number') setLiveTick(payload.tick);
+    const ts = payload.updatedAt ? new Date(payload.updatedAt) : new Date();
+    setLastStreamTime(
+      `${ts.getUTCHours().toString().padStart(2, '0')}:${ts.getUTCMinutes().toString().padStart(2, '0')}:${ts.getUTCSeconds().toString().padStart(2, '0')} UTC`
+    );
+
+    if (Array.isArray(payload.indices) && payload.indices.length > 0) {
+      const nextDirs: Record<string, 'up' | 'down' | 'flat'> = {};
+      for (const item of payload.indices) {
+        const prev = prevIndexPricesRef.current[item.symbol];
+        if (typeof prev === 'number' && prev !== item.price) {
+          nextDirs[item.symbol] = item.price > prev ? 'up' : 'down';
+        } else {
+          nextDirs[item.symbol] = 'flat';
+        }
+        prevIndexPricesRef.current[item.symbol] = item.price;
+      }
+      setIndexTickDir(nextDirs);
+      setMarketIndices(payload.indices);
+    }
+
+    if (Array.isArray(payload.tokens) && payload.tokens.length > 0) {
+      const nextTokenDirs: Record<string, 'up' | 'down' | 'flat'> = {};
+      const incomingByAddr = new Map<string, { pair: TokenPair; metrics: PumpScoreMetrics }>();
+
+      for (const tok of payload.tokens) {
+        const addr = tok.pair?.pairAddress;
+        if (addr) incomingByAddr.set(addr, tok);
+        const p = parseFloat(tok.pair?.priceUsd || '0');
+        if (addr && p > 0) {
+          const prevP = prevTokenPricesRef.current[addr];
+          if (typeof prevP === 'number' && prevP !== p) {
+            nextTokenDirs[addr] = p > prevP ? 'up' : 'down';
+          } else {
+            nextTokenDirs[addr] = 'flat';
+          }
+          prevTokenPricesRef.current[addr] = p;
+        }
+      }
+
+      // Preserve any searched/pinned tokens not currently in the default top slice
+      const pinnedExtras: Array<{ pair: TokenPair; metrics: PumpScoreMetrics }> = [];
+      for (const addr of Object.keys(pinnedTokensRef.current)) {
+        const pinned = pinnedTokensRef.current[addr];
+        if (!pinned) continue;
+        const updated = incomingByAddr.get(addr);
+        if (updated) {
+          pinnedTokensRef.current[addr] = updated;
+        } else {
+          pinnedExtras.push(pinned);
+        }
+      }
+
+      const mergedTokens = [...payload.tokens, ...pinnedExtras];
+      setTokenTickDir(nextTokenDirs);
+      setTrendingTokens(mergedTokens);
+
+      // Keep open drawer or selected activeToken synced in real time every second
+      setActiveToken((prevActive) => {
+        if (!prevActive) return mergedTokens[0];
+        const updatedMatch = mergedTokens.find((t) => t.pair.pairAddress === prevActive.pair.pairAddress);
+        return updatedMatch || prevActive;
+      });
+    }
+
+    if (typeof (payload as any).cexCatalogSize === 'number' && (payload as any).cexCatalogSize > 0) {
+      setCexCatalogSize((payload as any).cexCatalogSize);
+    }
+    if (typeof payload.newTokensCount === 'number') setNewTokensCount(payload.newTokensCount);
+    if (payload.latestNewToken) setLatestNewToken(payload.latestNewToken);
+  };
+
+  // Load Initial Live Feed & Connect 1-Second Real-Time SSE Stream
   useEffect(() => {
     fetchTrending();
     fetchMarketIndices();
-    const interval = setInterval(fetchTrending, 12000); // 12 seconds auto-refresh as seen in screenshot
-    const marketInterval = setInterval(fetchMarketIndices, 20000); // 20 seconds market indices refresh
+
+    let eventSource: EventSource | null = null;
+    let fallbackPollTimer: ReturnType<typeof setInterval> | null = null;
+
+    const startFallbackPolling = () => {
+      if (fallbackPollTimer) return;
+      fallbackPollTimer = setInterval(() => {
+        fetchTrending();
+        fetchMarketIndices();
+      }, 1500);
+    };
+
+    const stopFallbackPolling = () => {
+      if (fallbackPollTimer) {
+        clearInterval(fallbackPollTimer);
+        fallbackPollTimer = null;
+      }
+    };
+
+    try {
+      eventSource = new EventSource('/api/live-stream');
+      eventSource.onopen = () => {
+        setIsLiveStreamConnected(true);
+        stopFallbackPolling();
+      };
+      eventSource.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          setIsLiveStreamConnected(true);
+          applyLiveSnapshot(data);
+        } catch {
+          // ignore malformed event chunk
+        }
+      };
+      eventSource.onerror = () => {
+        setIsLiveStreamConnected(false);
+        startFallbackPolling();
+      };
+    } catch {
+      startFallbackPolling();
+    }
+
     return () => {
-      clearInterval(interval);
-      clearInterval(marketInterval);
+      if (eventSource) eventSource.close();
+      stopFallbackPolling();
     };
   }, []);
 
+  // Compute 1-minute rolling average & Trend Direction for High Signals (+80)
+  useEffect(() => {
+    if (trendingTokens.length === 0) return;
+    const highGroup = trendingTokens.filter((tok) => tok.metrics.score >= 80);
+    const pool = highGroup.length > 0 ? highGroup : trendingTokens;
+    const currentScore = pool.reduce((sum, tok) => sum + (tok.metrics?.score || 0), 0) / pool.length;
+
+    const now = Date.now();
+    const cutoff = now - 60_000;
+    const nextHist = highScoreHistoryRef.current.filter((entry) => entry.ts >= cutoff);
+    nextHist.push({ ts: now, score: currentScore });
+    highScoreHistoryRef.current = nextHist;
+
+    const avg1m = nextHist.reduce((sum, entry) => sum + entry.score, 0) / nextHist.length;
+    const delta = currentScore - avg1m;
+    const direction: 'up' | 'down' | 'flat' =
+      delta > 0.005 ? 'up' : delta < -0.005 ? 'down' : 'flat';
+
+    setHighScoreTrend({
+      currentScore,
+      avg1m,
+      delta,
+      direction,
+    });
+  }, [trendingTokens]);
+
   // Sync Auth State
   useEffect(() => {
+    let unsubUser: (() => void) | null = null;
+    let unsubWatchlist: (() => void) | null = null;
+    let unsubAlerts: (() => void) | null = null;
+    let isMounted = true;
+
+    const cleanupListeners = () => {
+      if (unsubUser) {
+        unsubUser();
+        unsubUser = null;
+      }
+      if (unsubWatchlist) {
+        unsubWatchlist();
+        unsubWatchlist = null;
+      }
+      if (unsubAlerts) {
+        unsubAlerts();
+        unsubAlerts = null;
+      }
+    };
+
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      cleanupListeners();
+
       if (fbUser) {
         setFirebaseUser(fbUser);
         const userRef = doc(db, 'users', fbUser.uid);
-        const userSnap = await getDoc(userRef);
 
-        let userProfile: AppUser;
-        if (!userSnap.exists()) {
-          const customRefCode = Math.random().toString(36).substring(2, 8).toUpperCase();
-          userProfile = {
-            uid: fbUser.uid,
-            email: fbUser.email || 'anonymous@pumpseeker.pro',
-            subscriptionStatus: 'free',
-            proUntil: null,
-            referralCode: customRefCode,
-            referredBy: null,
-            referralCount: 0,
-            createdAt: new Date().toISOString()
-          };
-          await setDoc(userRef, userProfile);
-        } else {
-          userProfile = userSnap.data() as AppUser;
+        try {
+          const userSnap = await getDoc(userRef);
+          if (!isMounted) return;
+
+          let userProfile: AppUser;
+          if (!userSnap.exists()) {
+            const customRefCode = Math.random().toString(36).substring(2, 8).toUpperCase();
+            userProfile = {
+              uid: fbUser.uid,
+              email: fbUser.email || 'anonymous@pumpseeker.pro',
+              subscriptionStatus: 'free',
+              proUntil: null,
+              referralCode: customRefCode,
+              referredBy: null,
+              referralCount: 0,
+              createdAt: new Date().toISOString()
+            };
+            await setDoc(userRef, userProfile);
+          } else {
+            userProfile = userSnap.data() as AppUser;
+          }
+          if (isMounted) setUser(userProfile);
+        } catch (err) {
+          try {
+            handleFirestoreError(err, OperationType.GET, `users/${fbUser.uid}`);
+          } catch (formattedErr) {
+            console.warn("User profile sync warning:", formattedErr);
+          }
         }
-        setUser(userProfile);
+
+        if (!isMounted) return;
 
         // Real-time subscription check
-        const unsubUser = onSnapshot(userRef, (docSnap) => {
+        unsubUser = onSnapshot(userRef, (docSnap) => {
           if (docSnap.exists()) {
             setUser(docSnap.data() as AppUser);
           }
+        }, (err) => {
+          console.warn("User snapshot warning:", err);
         });
 
         // Sync Saved Token Watchlist
         const q = query(collection(db, 'savedTokens'), where('uid', '==', fbUser.uid));
-        const unsubWatchlist = onSnapshot(q, (querySnap) => {
+        unsubWatchlist = onSnapshot(q, (querySnap) => {
           const items: any[] = [];
           querySnap.forEach((doc) => {
             items.push({ id: doc.id, ...doc.data() });
           });
           setWatchlist(items);
+        }, (err) => {
+          console.warn("Watchlist snapshot error:", err);
         });
 
-        return () => {
-          unsubUser();
-          unsubWatchlist();
-        };
+        // Sync Custom Price Threshold Alerts
+        const alertsQuery = query(collection(db, 'priceAlerts'), where('uid', '==', fbUser.uid));
+        unsubAlerts = onSnapshot(alertsQuery, (querySnap) => {
+          const items: PriceAlert[] = [];
+          querySnap.forEach((docSnap) => {
+            items.push(docSnap.data() as PriceAlert);
+          });
+          items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+          setPriceAlerts(items);
+        }, (err) => {
+          try {
+            handleFirestoreError(err, OperationType.LIST, 'priceAlerts');
+          } catch (formattedErr) {
+            console.error(formattedErr);
+          }
+        });
       } else {
         setFirebaseUser(null);
         setUser(null);
         setWatchlist([]);
+        setPriceAlerts([]);
+        triggeringAlertIdsRef.current.clear();
       }
     });
 
-    return () => unsubscribe();
+    return () => {
+      isMounted = false;
+      cleanupListeners();
+      unsubscribe();
+    };
   }, []);
+
+  // Browser Notification Permission & Trigger Helpers
+  const requestBrowserNotificationPermission = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setNotificationPermission('unsupported');
+      showToast(lang === 'ar' ? 'المتصفح لا يدعم إشعارات سطح المكتب؛ ستظهر التنبيهات داخل المنصة.' : 'Browser notifications unavailable; in-app alerts active.');
+      return 'unsupported' as const;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      setNotificationPermission(perm);
+      if (perm === 'granted') {
+        showToast(lang === 'ar' ? 'تم تفعيل إشعارات المتصفح بنجاح!' : 'Browser notifications enabled!');
+      } else if (perm === 'denied') {
+        showToast(lang === 'ar' ? 'تم رفض إذن الإشعارات في المتصفح.' : 'Browser notification permission denied.');
+      }
+      return perm;
+    } catch {
+      return notificationPermission;
+    }
+  };
+
+  const fireBrowserNotification = (title: string, body: string, tag: string) => {
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+      try {
+        new Notification(title, {
+          body,
+          tag,
+        });
+      } catch {
+        // Ignore iframe-restricted Notification constructor errors; in-app banner still fires
+      }
+    }
+    // Subtle Web Audio chime
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.14);
+        gain.gain.setValueAtTime(0.08, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.31);
+      }
+    } catch {
+      // Ignore audio errors when autoplay is blocked
+    }
+  };
+
+  // Real-time check of incoming live feed against active Firestore price threshold alerts
+  useEffect(() => {
+    if (!alertsEnabled || !firebaseUser || priceAlerts.length === 0) return;
+
+    const livePriceMap = new Map<string, number>();
+    for (const idx of marketIndices) {
+      if (idx?.symbol && typeof idx.price === 'number' && idx.price > 0) {
+        livePriceMap.set(`INDEX:${idx.symbol}`, idx.price);
+      }
+    }
+    for (const tok of trendingTokens) {
+      const addr = tok.pair?.pairAddress;
+      const p = parseFloat(tok.pair?.priceUsd || '0');
+      if (addr && p > 0) {
+        livePriceMap.set(addr, p);
+      }
+    }
+    if (activeToken?.pair?.pairAddress) {
+      const p = parseFloat(activeToken.pair.priceUsd || '0');
+      if (p > 0) livePriceMap.set(activeToken.pair.pairAddress, p);
+    }
+
+    const activeAlerts = priceAlerts.filter(a => a.status === 'active');
+    for (const alert of activeAlerts) {
+      if (triggeringAlertIdsRef.current.has(alert.id)) continue;
+      const currentPrice = livePriceMap.get(alert.pairAddress);
+      if (!currentPrice || currentPrice <= 0) continue;
+
+      const hit =
+        (alert.condition === 'above' && currentPrice >= alert.targetPrice) ||
+        (alert.condition === 'below' && currentPrice <= alert.targetPrice);
+
+      if (hit) {
+        triggeringAlertIdsRef.current.add(alert.id);
+        const triggeredAt = new Date().toISOString();
+        const alertRef = doc(db, 'priceAlerts', alert.id);
+
+        updateDoc(alertRef, {
+          status: 'triggered',
+          triggeredAt,
+          triggeredPrice: currentPrice,
+        }).catch((err) => {
+          triggeringAlertIdsRef.current.delete(alert.id);
+          try {
+            handleFirestoreError(err, OperationType.UPDATE, `priceAlerts/${alert.id}`);
+          } catch (formatted) {
+            console.error(formatted);
+          }
+        });
+
+        const formattedCurrent = currentPrice < 0.01 ? currentPrice.toFixed(6) : currentPrice.toLocaleString(undefined, { maximumFractionDigits: 4 });
+        const formattedTarget = alert.targetPrice < 0.01 ? alert.targetPrice.toFixed(6) : alert.targetPrice.toLocaleString(undefined, { maximumFractionDigits: 4 });
+
+        const title = lang === 'ar'
+          ? `🔔 تنبيه سعر ${alert.symbol}`
+          : `🔔 ${alert.symbol} Price Alert Triggered`;
+        const body = lang === 'ar'
+          ? `وصل ${alert.symbol} إلى $${formattedCurrent} (${alert.condition === 'above' ? 'تجاوز' : 'انخفض عن'} الهدف $${formattedTarget})`
+          : `${alert.symbol} reached $${formattedCurrent} (${alert.condition === 'above' ? 'above' : 'below'} target $${formattedTarget})`;
+
+        fireBrowserNotification(title, body, alert.id);
+        setTriggeredBanner({
+          ...alert,
+          status: 'triggered',
+          triggeredAt,
+          triggeredPrice: currentPrice,
+        });
+        showToast(body);
+      }
+    }
+  }, [trendingTokens, marketIndices, activeToken, priceAlerts, firebaseUser, alertsEnabled, lang]);
 
   // Fetch Trending / Live Feed
   const fetchTrending = async () => {
@@ -463,6 +961,7 @@ export default function App() {
       if (data && data.tokens && data.tokens.length > 0) {
         const sorted = [...data.tokens].sort((a: any, b: any) => (b.metrics?.score || 0) - (a.metrics?.score || 0));
         setTrendingTokens(sorted);
+        if (typeof data.cexCatalogSize === 'number') setCexCatalogSize(data.cexCatalogSize);
         if (!activeToken) {
           setActiveToken(sorted[0]);
         }
@@ -629,6 +1128,72 @@ export default function App() {
     }
   };
 
+  // Instant Unified Search across CEX (Binance, OKX, Bybit, KuCoin) & DEX
+  useEffect(() => {
+    const q = scanQuery.trim();
+    if (!q) {
+      setUnifiedSearchResults([]);
+      setIsSearchingUnified(false);
+      return;
+    }
+
+    const qUpper = q.toUpperCase();
+    const localMatches = trendingTokens.filter((t) => {
+      const sym = t.pair.baseToken?.symbol?.toUpperCase() || '';
+      const name = t.pair.baseToken?.name?.toUpperCase() || '';
+      const addr = t.pair.pairAddress?.toUpperCase() || '';
+      const exs = (t.pair.listedExchanges || []).join(' ').toUpperCase();
+      return sym.includes(qUpper) || name.includes(qUpper) || addr.includes(qUpper) || exs.includes(qUpper);
+    });
+    if (localMatches.length > 0) {
+      setUnifiedSearchResults(localMatches.slice(0, 12));
+    }
+
+    let cancelled = false;
+    setIsSearchingUnified(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (cancelled) return;
+        if (typeof data.totalCatalogSize === 'number' && data.totalCatalogSize > 0) {
+          setCexCatalogSize(data.totalCatalogSize);
+        }
+        if (Array.isArray(data.results)) {
+          setUnifiedSearchResults(data.results);
+        }
+      } catch {
+        // Keep localMatches on transient error
+      } finally {
+        if (!cancelled) setIsSearchingUnified(false);
+      }
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [scanQuery]);
+
+  // Select any token from search results, pin it to the live table, and open its terminal
+  const selectTokenFromSearch = (item: { pair: TokenPair; metrics: PumpScoreMetrics }) => {
+    pinnedTokensRef.current[item.pair.pairAddress] = item;
+    setTrendingTokens((prev) => {
+      if (prev.some((t) => t.pair.pairAddress === item.pair.pairAddress)) return prev;
+      return [item, ...prev];
+    });
+    setActiveToken(item);
+    setIsDrawerOpen(true);
+    setIsSidebarOpen(false);
+    setShowSidebarSearchDropdown(false);
+    setShowMainSearchDropdown(false);
+    setRecentScans((prev) => {
+      const filtered = prev.filter((x) => x.pair.pairAddress !== item.pair.pairAddress);
+      return [item, ...filtered].slice(0, 5);
+    });
+  };
+
   // Perform Token Scan
   const handleScan = async (queryAddressOrSymbol: string) => {
     if (!queryAddressOrSymbol.trim()) return;
@@ -636,6 +1201,9 @@ export default function App() {
     setScanError('');
     setAiAnalysis('');
     setScanLogs(logSteps); // Immediately show all logs synchronously
+    setIsSidebarOpen(false);
+    setShowSidebarSearchDropdown(false);
+    setShowMainSearchDropdown(false);
 
     try {
       const res = await fetch(`/api/scan?q=${encodeURIComponent(queryAddressOrSymbol)}`);
@@ -644,12 +1212,18 @@ export default function App() {
         throw new Error(errData.error || "Token scan failed.");
       }
       const data = await res.json();
-      
-      setActiveToken(data);
+      const scannedItem = { pair: data.pair, metrics: data.metrics };
+      pinnedTokensRef.current[data.pair.pairAddress] = scannedItem;
+      setTrendingTokens((prev) => {
+        if (prev.some((t) => t.pair.pairAddress === data.pair.pairAddress)) return prev;
+        return [scannedItem, ...prev];
+      });
+
+      setActiveToken(scannedItem);
       setIsDrawerOpen(true); // Automatically open the beautiful side sheet drawer on scan success
       setRecentScans(prev => {
         const filtered = prev.filter(item => item.pair.pairAddress !== data.pair.pairAddress);
-        return [data, ...filtered].slice(0, 5);
+        return [scannedItem, ...filtered].slice(0, 5);
       });
       setIsScanning(false);
 
@@ -690,6 +1264,117 @@ export default function App() {
         console.warn("Watchlist addition failed:", e);
       }
     }
+  };
+
+  // Create Custom Price Threshold Alert in Firestore
+  const createPriceAlert = async (params: {
+    pairAddress: string;
+    tokenAddress: string;
+    symbol: string;
+    name: string;
+    chainId: string;
+    targetPrice: number;
+    initialPrice: number;
+    condition: 'above' | 'below';
+  }) => {
+    if (!params.targetPrice || Number.isNaN(params.targetPrice) || params.targetPrice <= 0) {
+      showToast(lang === 'ar' ? 'يرجى إدخال سعر مستهدف صالح أكبر من 0' : 'Please enter a valid target price > 0');
+      return false;
+    }
+
+    if (!firebaseUser) {
+      showToast(lang === 'ar' ? 'سجّل الدخول أو اختر دخول الضيف لحفظ التنبيهات' : 'Please sign in or use Guest access to save alerts');
+      setShowAuthModal(true);
+      return false;
+    }
+
+    if (notificationPermission === 'default') {
+      await requestBrowserNotificationPermission();
+    }
+
+    setIsSavingAlert(true);
+    const alertId = `alert_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const newAlert: PriceAlert = {
+      id: alertId.slice(0, 128),
+      uid: firebaseUser.uid,
+      pairAddress: params.pairAddress.slice(0, 160),
+      tokenAddress: params.tokenAddress.slice(0, 160),
+      symbol: params.symbol.slice(0, 32),
+      name: params.name.slice(0, 100),
+      chainId: params.chainId.slice(0, 40),
+      targetPrice: Number(params.targetPrice),
+      initialPrice: Math.max(0, Number(params.initialPrice) || 0),
+      condition: params.condition,
+      status: 'active',
+      triggeredAt: null,
+      triggeredPrice: null,
+      createdAt: new Date().toISOString().slice(0, 64),
+    };
+
+    try {
+      await setDoc(doc(db, 'priceAlerts', alertId), newAlert);
+      showToast(
+        lang === 'ar'
+          ? `تم حفظ تنبيه ${newAlert.symbol} عند $${newAlert.targetPrice}`
+          : `Saved ${newAlert.symbol} ${newAlert.condition} $${newAlert.targetPrice} alert!`
+      );
+      return true;
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.CREATE, `priceAlerts/${alertId}`);
+      } catch (formatted) {
+        console.error(formatted);
+      }
+      showToast(lang === 'ar' ? 'تعذر حفظ التنبيه في قاعدة البيانات' : 'Failed to save price alert');
+      return false;
+    } finally {
+      setIsSavingAlert(false);
+    }
+  };
+
+  // Delete Price Threshold Alert from Firestore
+  const deletePriceAlert = async (alertId: string) => {
+    if (!firebaseUser) return;
+    try {
+      await deleteDoc(doc(db, 'priceAlerts', alertId));
+      triggeringAlertIdsRef.current.delete(alertId);
+      showToast(lang === 'ar' ? 'تم حذف التنبيه' : 'Alert removed');
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.DELETE, `priceAlerts/${alertId}`);
+      } catch (formatted) {
+        console.error(formatted);
+      }
+    }
+  };
+
+  // Format pre-filled alert target price for a token (+5% or -5%)
+  const computePrefilledTargetPrice = (livePrice: number, condition: 'above' | 'below', offsetPct = 0.05) => {
+    if (!livePrice || livePrice <= 0) return '';
+    const mult = condition === 'above' ? 1 + Math.abs(offsetPct) : Math.max(0.01, 1 - Math.abs(offsetPct));
+    const nextP = livePrice * mult;
+    if (nextP < 0.0001) return nextP.toFixed(8);
+    if (nextP < 0.01) return nextP.toFixed(6);
+    if (nextP < 1) return nextP.toFixed(5);
+    return nextP.toFixed(2);
+  };
+
+  // Open pre-filled Price Alert Settings modal scoped to High Signal (+80) tokens
+  const openHighSignalAlertModal = () => {
+    const highSignals = trendingTokens
+      .filter((tok) => tok.metrics.score >= 80)
+      .sort((a, b) => b.metrics.score - a.metrics.score);
+    if (highSignals.length > 0) {
+      const firstTok = highSignals[0];
+      const liveP = parseFloat(firstTok.pair.priceUsd || '0');
+      setHighSignalModalPairAddr(firstTok.pair.pairAddress);
+      setHighSignalModalCondition('above');
+      setHighSignalModalTarget(computePrefilledTargetPrice(liveP, 'above', 0.05));
+    } else {
+      setHighSignalModalPairAddr('');
+      setHighSignalModalTarget('');
+    }
+    setShowHighSignalAlertModal(true);
   };
 
   // Generate Gemini AI Deep analysis
@@ -931,10 +1616,28 @@ export default function App() {
   const filteredTokens = trendingTokens
     .filter(tok => {
       if (activeChainFilter !== 'all') {
-        if (activeChainFilter === 'new') {
-          if (tok.pair.chainId !== 'solana' && tok.pair.chainId !== 'ethereum') return false;
+        if (activeChainFilter === 'cex') {
+          if (tok.pair.listingType !== 'CEX' && tok.pair.chainId !== 'cex') return false;
+          if (activeExchangeFilter !== 'all' && !tok.pair.listedExchanges?.includes(activeExchangeFilter)) {
+            return false;
+          }
+        } else if (activeChainFilter === 'new') {
+          const ageMs = tok.pair.pairCreatedAt ? Date.now() - tok.pair.pairCreatedAt : Infinity;
+          if (!tok.pair.isNewDiscovery && ageMs > 48 * 60 * 60 * 1000) return false;
+        } else if (activeChainFilter === 'eth') {
+          if (tok.pair.chainId !== 'ethereum' && tok.pair.chainId !== 'eth') return false;
         } else {
           if (tok.pair.chainId !== activeChainFilter) return false;
+        }
+      }
+      if (scanQuery.trim()) {
+        const q = scanQuery.trim().toUpperCase();
+        const sym = tok.pair.baseToken?.symbol?.toUpperCase() || '';
+        const name = tok.pair.baseToken?.name?.toUpperCase() || '';
+        const addr = tok.pair.pairAddress?.toUpperCase() || '';
+        const exs = (tok.pair.listedExchanges || []).join(' ').toUpperCase();
+        if (!sym.includes(q) && !name.includes(q) && !addr.includes(q) && !exs.includes(q)) {
+          return false;
         }
       }
       if (activeScoreFilter !== 'all') {
@@ -951,6 +1654,13 @@ export default function App() {
       return true;
     })
     .sort((a, b) => {
+      // When viewing New filter, prioritize newly discovered / newest pairs first
+      if (activeChainFilter === 'new') {
+        const aTime = a.pair.discoveredAt || a.pair.pairCreatedAt || 0;
+        const bTime = b.pair.discoveredAt || b.pair.pairCreatedAt || 0;
+        if (bTime !== aTime) return bTime - aTime;
+      }
+
       // Primary sort: Base AI Pump Score
       if (b.metrics.score !== a.metrics.score) {
         return b.metrics.score - a.metrics.score;
@@ -970,297 +1680,743 @@ export default function App() {
     });
 
   return (
-    <div className="flex flex-col lg:flex-row min-h-screen bg-[#05060A] text-zinc-300 font-sans selection:bg-emerald-500/30 selection:text-emerald-300 relative overflow-x-hidden" dir={isRTL ? 'rtl' : 'ltr'}>
+    <div className="flex flex-col lg:flex-row min-h-screen bg-[#F4F6FA] dark:bg-[#05060A] text-slate-700 dark:text-zinc-300 font-sans selection:bg-emerald-500/30 selection:text-emerald-700 dark:selection:text-emerald-300 relative overflow-x-clip transition-colors duration-150" dir={isRTL ? 'rtl' : 'ltr'}>
       
-      {/* Mobile Sticky Header */}
-      <div className="lg:hidden w-full bg-[#08090E] border-b border-[#141824] px-4 py-3 flex justify-between items-center z-30 sticky top-0">
-        <button onClick={() => setIsSidebarOpen(!isSidebarOpen)} className="p-2 hover:bg-[#121622] rounded-lg text-zinc-400 hover:text-white transition">
-          <Menu className="w-5 h-5" />
+      {/* Mobile Compact Sticky Header (44px) */}
+      <header className="lg:hidden w-full h-11 bg-white/95 dark:bg-[#08090E]/95 backdrop-blur-md border-b border-slate-200 dark:border-[#141824] px-2.5 flex justify-between items-center z-30 sticky top-0 shrink-0">
+        <button
+          type="button"
+          onClick={() => setIsSidebarOpen(true)}
+          aria-label={lang === 'ar' ? 'فتح القائمة' : 'Open menu'}
+          className="w-8 h-8 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-[#121622] rounded-lg text-slate-700 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white transition"
+        >
+          <Menu className="w-4 h-4" />
         </button>
-        <div className="flex items-center gap-2">
-          <span className="text-emerald-400 font-bold">▲</span>
-          <span className="font-extrabold text-white text-sm tracking-wider font-mono">CRYPTO SCANNERS</span>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <div className="w-5 h-5 rounded-md bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center shrink-0">
+            <span className="text-emerald-600 dark:text-emerald-400 font-bold text-[10px]">▲</span>
+          </div>
+          <span className="font-extrabold text-slate-900 dark:text-white text-xs tracking-tight font-sans truncate">Crypto Scanners</span>
         </div>
-        <div className="flex items-center gap-1.5">
-          <Globe className="w-4 h-4 text-zinc-500" />
-          <select 
-            value={lang} 
-            onChange={(e) => setLang(e.target.value as Language)}
-            className="bg-transparent text-xs font-mono font-bold text-zinc-300 border-none outline-none cursor-pointer"
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            id="mobile-theme-toggle"
+            onClick={toggleTheme}
+            aria-label={theme === 'dark' ? (lang === 'ar' ? 'تفعيل الوضع الواضح' : 'Switch to Light Mode') : (lang === 'ar' ? 'تفعيل الوضع الداكن' : 'Switch to Dark Mode')}
+            title={theme === 'dark' ? (lang === 'ar' ? 'الوضع الواضح' : 'Light Mode') : (lang === 'ar' ? 'الوضع الداكن' : 'Dark Mode')}
+            className="w-7 h-7 flex items-center justify-center rounded-md bg-slate-100 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] text-amber-600 dark:text-amber-400 hover:border-emerald-500/40 transition"
           >
-            <option value="en" className="bg-[#08090E] text-zinc-300">EN</option>
-            <option value="ar" className="bg-[#08090E] text-zinc-300">العربية</option>
-            <option value="fr" className="bg-[#08090E] text-zinc-300">FR</option>
-          </select>
+            {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5 text-slate-700" />}
+          </button>
+          <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] rounded-md px-1 py-0.5">
+            <Globe className="w-3 h-3 text-slate-500 dark:text-zinc-500" />
+            <select
+              value={lang}
+              onChange={(e) => setLang(e.target.value as Language)}
+              aria-label="Language"
+              className="bg-transparent text-[10px] font-mono font-bold text-slate-800 dark:text-zinc-200 outline-none cursor-pointer"
+            >
+              <option value="en" className="bg-white dark:bg-[#08090E] text-slate-800 dark:text-zinc-300">EN</option>
+              <option value="ar" className="bg-white dark:bg-[#08090E] text-slate-800 dark:text-zinc-300">عربي</option>
+              <option value="fr" className="bg-white dark:bg-[#08090E] text-slate-800 dark:text-zinc-300">FR</option>
+            </select>
+          </div>
         </div>
-      </div>
+      </header>
 
       {/* MOBILE BACKDROP OVERLAY */}
       {isSidebarOpen && (
-        <div 
-          className="lg:hidden fixed inset-0 bg-black/60 backdrop-blur-xs z-40" 
+        <div
+          className="lg:hidden fixed inset-0 bg-slate-950/50 dark:bg-black/70 backdrop-blur-xs z-40"
           onClick={() => setIsSidebarOpen(false)}
         />
       )}
 
-      {/* LEFT SIDEBAR NAVIGATION */}
-      <div className={`${isSidebarOpen ? 'flex' : 'hidden'} lg:flex flex-col w-72 bg-[#08090E] ltr:border-r rtl:border-l border-[#141824] shrink-0 text-zinc-400 font-mono text-xs select-none h-screen sticky top-0 z-50 fixed ltr:left-0 rtl:right-0 lg:static`}>
-        
-        {/* Brand / Logo */}
-        <div className="p-6 pb-2 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center">
-              <span className="text-emerald-400 font-bold text-lg">▲</span>
+      {/* RESPONSIVE COLLAPSIBLE SIDEBAR NAVIGATION */}
+      <aside
+        className={`${
+          isSidebarOpen ? 'flex' : 'hidden'
+        } lg:flex flex-col ${
+          isSidebarCollapsed ? 'lg:w-[72px]' : 'lg:w-64'
+        } w-[238px] max-w-[78vw] bg-white dark:bg-[#08090E] ltr:border-r rtl:border-l border-slate-200 dark:border-[#141824] shrink-0 text-slate-600 dark:text-zinc-400 font-sans text-[11px] lg:text-xs select-none fixed inset-y-0 ltr:left-0 rtl:right-0 z-50 h-[100dvh] lg:sticky lg:top-0 lg:h-screen transition-[width] duration-200 overflow-hidden`}
+      >
+        {/* 1. Top Zone: Brand, Collapse/Close, & Quick Search */}
+        <div className="shrink-0 border-b border-slate-200 dark:border-[#141824]">
+          <div className={`px-3 py-2.5 lg:px-4 lg:py-3.5 flex items-center ${isSidebarCollapsed ? 'lg:justify-center' : 'justify-between'} gap-2`}>
+            <button
+              type="button"
+              onClick={() => {
+                if (isSidebarCollapsed) {
+                  setIsSidebarCollapsed(false);
+                } else {
+                  setActiveSidebarTab('live-signals');
+                  setActiveChainFilter('all');
+                  setIsSidebarOpen(false);
+                }
+              }}
+              className="flex items-center gap-2 min-w-0 text-start"
+              title="Crypto Scanners"
+            >
+              <div className="w-6 h-6 lg:w-8 lg:h-8 rounded-md lg:rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                <span className="text-emerald-600 dark:text-emerald-400 font-bold text-xs lg:text-base">▲</span>
+              </div>
+              {!isSidebarCollapsed && (
+                <span className="font-extrabold text-slate-900 dark:text-white text-xs lg:text-sm tracking-tight whitespace-nowrap truncate">
+                  Crypto Scanners
+                </span>
+              )}
+            </button>
+
+            <div className="flex items-center gap-1 shrink-0">
+              {!isSidebarCollapsed && (
+                <button
+                  type="button"
+                  onClick={() => setIsSidebarCollapsed(true)}
+                  title={lang === 'ar' ? 'تصغير القائمة الجانبية' : 'Collapse sidebar'}
+                  className="hidden lg:flex p-1.5 hover:bg-slate-100 dark:hover:bg-[#121622] rounded-lg text-slate-500 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-white transition"
+                >
+                  <PanelLeftClose className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsSidebarOpen(false)}
+                aria-label={lang === 'ar' ? 'إغلاق القائمة' : 'Close menu'}
+                className="lg:hidden w-8 h-8 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-[#121622] rounded-lg text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
-            <span className="font-extrabold text-white text-md tracking-wider font-sans">Crypto Scanners</span>
           </div>
-          <button onClick={() => setIsSidebarOpen(false)} className="lg:hidden p-1.5 hover:bg-[#121622] rounded text-zinc-500 hover:text-white">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
 
-        {/* Global Search Bar (From screenshot filter area) */}
-        <div className="px-4 py-3 mt-2">
-          <div className="relative">
-            <input 
-              type="text" 
-              placeholder="Search any token...  /" 
-              value={scanQuery}
-              onChange={(e) => setScanQuery(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleScan(scanQuery)}
-              className="w-full bg-[#0C0E14] border border-[#1C2030] hover:border-emerald-500/30 focus:border-emerald-500/50 rounded-lg py-2.5 pl-3 pr-8 text-white text-xs focus:outline-none transition placeholder:text-zinc-600"
-            />
-            <Search className="w-3.5 h-3.5 text-zinc-600 absolute right-2.5 top-3" />
-          </div>
-        </div>
-
-        {/* Menu Links */}
-        <div className="flex-1 px-3 py-4 space-y-1">
-          <button 
-            onClick={() => { setActiveSidebarTab('live-signals'); setActiveChainFilter('all'); }}
-            className={`w-full flex items-center justify-between p-3 rounded-lg transition text-start ${activeSidebarTab === 'live-signals' && activeChainFilter === 'all' ? 'bg-[#121622] text-white border-l-2 border-emerald-400' : 'hover:bg-[#0C0E14] hover:text-zinc-200'}`}
-          >
-            <span className="flex items-center gap-2.5 font-bold">
-              <LayoutGrid className="w-4 h-4 text-zinc-500" />
-              Overview
-            </span>
-          </button>
-
-          <button 
-            onClick={() => setActiveSidebarTab('live-signals')}
-            className={`w-full flex items-center justify-between p-3 rounded-lg transition text-start ${activeSidebarTab === 'live-signals' ? 'bg-[#121622] text-white' : 'hover:bg-[#0C0E14] hover:text-zinc-200'}`}
-          >
-            <span className="flex items-center gap-2.5 font-bold">
-              <Zap className="w-4 h-4 text-emerald-400 fill-emerald-400/20" />
-              Live Signals
-            </span>
-          </button>
-
-          <button 
-            onClick={() => setActiveSidebarTab('reports')}
-            className={`w-full flex items-center justify-between p-3 rounded-lg transition text-start ${activeSidebarTab === 'reports' ? 'bg-[#121622] text-white' : 'hover:bg-[#0C0E14] hover:text-zinc-200'}`}
-          >
-            <span className="flex items-center gap-2.5 font-bold">
-              <BarChart2 className="w-4 h-4 text-zinc-500" />
-              Report
-            </span>
-          </button>
-
-          <button 
-            onClick={() => setActiveSidebarTab('smart-money')}
-            className={`w-full flex items-center justify-between p-3 rounded-lg transition text-start ${activeSidebarTab === 'smart-money' ? 'bg-[#121622] text-white' : 'hover:bg-[#0C0E14] hover:text-zinc-200'}`}
-          >
-            <span className="flex items-center gap-2.5 font-bold">
-              <Crown className="w-4 h-4 text-amber-400" />
-              Smart Money
-            </span>
-            <span className="text-yellow-500 font-sans">👑</span>
-          </button>
-
-          <button 
-            onClick={() => setActiveSidebarTab('watchlist')}
-            className={`w-full flex items-center justify-between p-3 rounded-lg transition text-start ${activeSidebarTab === 'watchlist' ? 'bg-[#121622] text-white' : 'hover:bg-[#0C0E14] hover:text-zinc-200'}`}
-          >
-            <span className="flex items-center gap-2.5 font-bold">
-              <Star className="w-4 h-4 text-amber-400" />
-              Watchlist
-            </span>
-            <span className="text-[10px] bg-zinc-800 text-zinc-400 px-1.5 py-0.5 rounded-full">{watchlist.length}</span>
-          </button>
-
-          <button 
-            onClick={() => setActiveSidebarTab('portfolio')}
-            className={`w-full flex items-center justify-between p-3 rounded-lg transition text-start ${activeSidebarTab === 'portfolio' ? 'bg-[#121622] text-white' : 'hover:bg-[#0C0E14] hover:text-zinc-200'}`}
-          >
-            <span className="flex items-center gap-2.5 font-bold">
-              <Wallet className="w-4 h-4 text-zinc-500" />
-              Portfolio
-            </span>
-          </button>
-
-          <button 
-            onClick={() => setActiveSidebarTab('referral')}
-            className={`w-full flex items-center justify-between p-3 rounded-lg transition text-start ${activeSidebarTab === 'referral' ? 'bg-[#121622] text-white' : 'hover:bg-[#0C0E14] hover:text-zinc-200'}`}
-          >
-            <span className="flex items-center gap-2.5 font-bold">
-              <Users className="w-4 h-4 text-zinc-500" />
-              Referral
-            </span>
-          </button>
-
-          <button 
-            onClick={() => setActiveSidebarTab('profile')}
-            className={`w-full flex items-center justify-between p-3 rounded-lg transition text-start ${activeSidebarTab === 'profile' ? 'bg-[#121622] text-white' : 'hover:bg-[#0C0E14] hover:text-zinc-200'}`}
-          >
-            <span className="flex items-center gap-2.5 font-bold">
-              <User className="w-4 h-4 text-zinc-500" />
-              Profile
-            </span>
-          </button>
-        </div>
-
-        {/* Sidebar Widgets - From Image bottom left */}
-        <div className="border-t border-[#141824] pt-4">
-          
-          {/* Get Mobile App Widget */}
-          <div className="mx-4 mb-4 bg-[#0C0E14] border border-[#1C2030] rounded-xl p-3 relative overflow-hidden">
-            <div className="flex justify-between items-center mb-1">
-              <span className="text-white font-bold text-xs tracking-tight">Get Mobile App</span>
-              <span className="text-[8px] font-bold text-amber-400 bg-amber-400/10 px-1.5 py-0.5 rounded-full border border-amber-400/20">iOS Soon</span>
+          {isSidebarCollapsed ? (
+            <div className="hidden lg:flex flex-col items-center gap-2 pb-3 px-2">
+              <button
+                type="button"
+                onClick={() => setIsSidebarCollapsed(false)}
+                title={lang === 'ar' ? 'توسيع القائمة الجانبية' : 'Expand sidebar'}
+                className="w-9 h-9 rounded-lg bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] hover:border-emerald-500/40 flex items-center justify-center text-slate-600 dark:text-zinc-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition"
+              >
+                <PanelLeftOpen className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsSidebarCollapsed(false)}
+                title={lang === 'ar' ? 'البحث عن عملة' : 'Search coins'}
+                className="w-9 h-9 rounded-lg bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] hover:border-emerald-500/40 flex items-center justify-center text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white transition"
+              >
+                <Search className="w-4 h-4" />
+              </button>
             </div>
-            <p className="text-[10px] text-zinc-500 leading-normal mb-2.5">Trade and track live DeFi signals directly on your phone.</p>
-            <button onClick={() => showToast("iOS and Android releases scheduled soon!")} className="w-full py-1.5 bg-[#161924] hover:bg-[#1E2335] text-zinc-300 rounded-lg text-[10px] font-bold transition flex items-center justify-center gap-1.5 border border-[#242C44]">
-              <Smartphone className="w-3.5 h-3.5 text-emerald-400" />
-              Get Notified
+          ) : (
+            <div className="px-2.5 pb-2.5 lg:px-3 lg:pb-3 relative">
+              <div className="relative">
+                <input
+                  type="text"
+                  placeholder={lang === 'ar' ? 'ابحث عن أي عملة (BTC, BNB...)' : 'Search Binance, OKX & DEX...'}
+                  value={scanQuery}
+                  onFocus={() => setShowSidebarSearchDropdown(true)}
+                  onBlur={() => setTimeout(() => setShowSidebarSearchDropdown(false), 180)}
+                  onChange={(e) => {
+                    setScanQuery(e.target.value);
+                    setShowSidebarSearchDropdown(true);
+                  }}
+                  onKeyDown={(e) => e.key === 'Enter' && handleScan(scanQuery)}
+                  className="w-full bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] hover:border-emerald-500/40 focus:border-emerald-500/60 rounded-lg py-1.5 lg:py-2 ltr:pl-2.5 ltr:pr-7 rtl:pr-2.5 rtl:pl-7 text-slate-900 dark:text-white text-[11px] lg:text-xs font-mono focus:outline-none transition placeholder:text-slate-400 dark:placeholder:text-zinc-600"
+                />
+                {scanQuery ? (
+                  <button
+                    type="button"
+                    onClick={() => { setScanQuery(''); setUnifiedSearchResults([]); }}
+                    className="text-slate-400 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-white absolute ltr:right-2 rtl:left-2 top-2 lg:top-2.5"
+                  >
+                    <X className="w-3 h-3 lg:w-3.5 lg:h-3.5" />
+                  </button>
+                ) : (
+                  <Search className="w-3 h-3 lg:w-3.5 lg:h-3.5 text-slate-400 dark:text-zinc-600 absolute ltr:right-2 rtl:left-2 top-2 lg:top-2.5 pointer-events-none" />
+                )}
+              </div>
+
+              {showSidebarSearchDropdown && scanQuery.trim().length > 0 && (
+                <div className="absolute left-2.5 right-2.5 top-[36px] lg:top-[42px] bg-white dark:bg-[#0B0D14] border border-slate-200 dark:border-[#242B40] rounded-xl shadow-2xl z-50 max-h-64 overflow-y-auto divide-y divide-slate-100 dark:divide-[#141824] font-mono">
+                  <div className="px-2.5 py-1.5 text-[9px] text-slate-500 dark:text-zinc-500 flex items-center justify-between bg-slate-50 dark:bg-[#08090E]">
+                    <span>{lang === 'ar' ? 'نتائج المنصات والشبكات' : 'EXCHANGE & DEX RESULTS'}</span>
+                    {isSearchingUnified && <RefreshCw className="w-3 h-3 animate-spin text-emerald-500 dark:text-emerald-400" />}
+                  </div>
+                  {unifiedSearchResults.length === 0 ? (
+                    <div className="px-3 py-3 text-center text-[10px] text-slate-500 dark:text-zinc-500">
+                      {isSearchingUnified
+                        ? (lang === 'ar' ? 'جارٍ البحث في المنصات والشبكات...' : 'Searching exchanges & chains...')
+                        : (lang === 'ar' ? 'لا توجد نتائج مطابقة' : 'No matching coins found')}
+                    </div>
+                  ) : (
+                    unifiedSearchResults.slice(0, 12).map((item) => {
+                      const p = parseFloat(item.pair.priceUsd || '0');
+                      const isCex = item.pair.listingType === 'CEX' || item.pair.chainId === 'cex';
+                      return (
+                        <button
+                          key={item.pair.pairAddress}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            selectTokenFromSearch(item);
+                          }}
+                          className="w-full px-2.5 py-2 hover:bg-slate-50 dark:hover:bg-[#121622] transition flex items-center justify-between gap-2 text-start"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <TokenAvatar
+                              symbol={item.pair.baseToken.symbol}
+                              imageUrl={item.pair.info?.imageUrl}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-bold text-slate-900 dark:text-white text-[11px] lg:text-xs">${item.pair.baseToken.symbol}</span>
+                                <span className={`text-[8.5px] font-bold ${isCex ? 'text-amber-600 dark:text-amber-300' : 'text-sky-600 dark:text-sky-300 uppercase'}`}>
+                                  {isCex ? (item.pair.primaryExchange || 'CEX') : item.pair.chainId}
+                                </span>
+                              </div>
+                              <span className="text-[9px] text-slate-500 dark:text-zinc-500 block truncate">
+                                {isCex && item.pair.listedExchanges?.length
+                                  ? item.pair.listedExchanges.join(' · ')
+                                  : item.pair.baseToken.name}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0 tabular-nums">
+                            <div className="text-[10px] lg:text-[11px] font-bold text-slate-800 dark:text-zinc-200">
+                              ${p < 0.01 ? p.toFixed(6) : p.toLocaleString(undefined, { maximumFractionDigits: 4 })}
+                            </div>
+                            <div className={`text-[9px] font-bold ${(item.pair.priceChange?.h24 || 0) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+                              {(item.pair.priceChange?.h24 || 0) >= 0 ? '+' : ''}{(item.pair.priceChange?.h24 || 0).toFixed(2)}%
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 2. Scrollable Middle Zone: Categorized Navigation + Compact Preferences */}
+        <nav className="flex-1 min-h-0 overflow-y-auto px-2 py-2.5 lg:px-2.5 lg:py-3 space-y-4 lg:space-y-5">
+          {/* Group A: Market Scanners */}
+          <div className="space-y-0.5 lg:space-y-1">
+            {!isSidebarCollapsed && (
+              <div className="px-2 pb-1 text-[9px] lg:text-[10px] font-semibold tracking-wider text-slate-400 dark:text-zinc-500 uppercase">
+                {lang === 'ar' ? 'الأسواق والإشارات' : lang === 'fr' ? 'Marchés & Signaux' : 'Market Scanners'}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => { setActiveSidebarTab('live-signals'); setActiveChainFilter('all'); setIsSidebarOpen(false); }}
+              title={lang === 'ar' ? 'نظرة عامة' : 'Overview'}
+              className={`w-full min-h-[34px] lg:min-h-[40px] flex items-center ${isSidebarCollapsed ? 'lg:justify-center px-2' : 'justify-between px-2.5 lg:px-3'} py-1.5 lg:py-2 rounded-lg transition text-start ${
+                activeSidebarTab === 'live-signals' && activeChainFilter === 'all'
+                  ? 'bg-emerald-50 dark:bg-[#121726] text-slate-900 dark:text-white border border-emerald-500/40 dark:border-emerald-500/30'
+                  : 'border border-transparent hover:bg-slate-100 dark:hover:bg-[#0D1018] hover:text-slate-900 dark:hover:text-zinc-200'
+              }`}
+            >
+              <span className="flex items-center gap-2 lg:gap-2.5 font-semibold whitespace-nowrap truncate">
+                <LayoutGrid className={`w-3.5 h-3.5 lg:w-4 lg:h-4 shrink-0 ${activeSidebarTab === 'live-signals' && activeChainFilter === 'all' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-zinc-500'}`} />
+                {!isSidebarCollapsed && <span>{lang === 'ar' ? 'نظرة عامة' : lang === 'fr' ? 'Aperçu' : 'Overview'}</span>}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setActiveSidebarTab('live-signals'); setIsSidebarOpen(false); }}
+              title={lang === 'ar' ? 'الإشارات المباشرة' : 'Live Signals'}
+              className={`w-full min-h-[34px] lg:min-h-[40px] flex items-center ${isSidebarCollapsed ? 'lg:justify-center px-2' : 'justify-between px-2.5 lg:px-3'} py-1.5 lg:py-2 rounded-lg transition text-start ${
+                activeSidebarTab === 'live-signals' && activeChainFilter !== 'all'
+                  ? 'bg-emerald-50 dark:bg-[#121726] text-slate-900 dark:text-white border border-emerald-500/40 dark:border-emerald-500/30'
+                  : 'border border-transparent hover:bg-slate-100 dark:hover:bg-[#0D1018] hover:text-slate-900 dark:hover:text-zinc-200'
+              }`}
+            >
+              <span className="flex items-center gap-2 lg:gap-2.5 font-semibold whitespace-nowrap truncate">
+                <Zap className="w-3.5 h-3.5 lg:w-4 lg:h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                {!isSidebarCollapsed && <span>{lang === 'ar' ? 'الإشارات المباشرة' : lang === 'fr' ? 'Signaux Directs' : 'Live Signals'}</span>}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setActiveSidebarTab('smart-money'); setIsSidebarOpen(false); }}
+              title={lang === 'ar' ? 'الأموال الذكية' : 'Smart Money'}
+              className={`w-full min-h-[34px] lg:min-h-[40px] flex items-center ${isSidebarCollapsed ? 'lg:justify-center px-2' : 'justify-between px-2.5 lg:px-3'} py-1.5 lg:py-2 rounded-lg transition text-start ${
+                activeSidebarTab === 'smart-money'
+                  ? 'bg-amber-50 dark:bg-[#121726] text-slate-900 dark:text-white border border-amber-500/40 dark:border-amber-500/30'
+                  : 'border border-transparent hover:bg-slate-100 dark:hover:bg-[#0D1018] hover:text-slate-900 dark:hover:text-zinc-200'
+              }`}
+            >
+              <span className="flex items-center gap-2 lg:gap-2.5 font-semibold whitespace-nowrap truncate">
+                <Crown className="w-3.5 h-3.5 lg:w-4 lg:h-4 shrink-0 text-amber-500 dark:text-amber-400" />
+                {!isSidebarCollapsed && <span>{lang === 'ar' ? 'الأموال الذكية' : 'Smart Money'}</span>}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setActiveSidebarTab('reports'); setIsSidebarOpen(false); }}
+              title={lang === 'ar' ? 'التقارير الكمية' : 'Reports'}
+              className={`w-full min-h-[34px] lg:min-h-[40px] flex items-center ${isSidebarCollapsed ? 'lg:justify-center px-2' : 'justify-between px-2.5 lg:px-3'} py-1.5 lg:py-2 rounded-lg transition text-start ${
+                activeSidebarTab === 'reports'
+                  ? 'bg-emerald-50 dark:bg-[#121726] text-slate-900 dark:text-white border border-emerald-500/40 dark:border-emerald-500/30'
+                  : 'border border-transparent hover:bg-slate-100 dark:hover:bg-[#0D1018] hover:text-slate-900 dark:hover:text-zinc-200'
+              }`}
+            >
+              <span className="flex items-center gap-2 lg:gap-2.5 font-semibold whitespace-nowrap truncate">
+                <BarChart2 className={`w-3.5 h-3.5 lg:w-4 lg:h-4 shrink-0 ${activeSidebarTab === 'reports' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-zinc-500'}`} />
+                {!isSidebarCollapsed && <span>{lang === 'ar' ? 'التقارير الكمية' : lang === 'fr' ? 'Rapports IA' : 'Reports'}</span>}
+              </span>
             </button>
           </div>
 
-          {/* Upgrade to Pro Widget */}
-          {isProUnlocked ? (
-            <div className="mx-4 mb-4 bg-gradient-to-br from-[#0A120D] to-[#0E1F14] border border-emerald-500/25 rounded-xl p-3 relative">
-              <h4 className="text-emerald-400 font-extrabold text-xs flex items-center gap-1.5 mb-1">
-                <Crown className="w-3.5 h-3.5 fill-emerald-400/20 text-emerald-400" />
-                {lang === 'ar' ? 'باقات برو معطلة مؤقتاً' : 'PRO Plans Disabled'}
-              </h4>
-              <p className="text-[10px] text-zinc-400 leading-normal mb-2">
-                {lang === 'ar' ? 'جميع الميزات المدفوعة والتحليلات مفعلة مجاناً لجميع المستخدمين حالياً.' : 'All premium analysis and signal tools are unlocked for free temporarily.'}
-              </p>
-              <div className="w-full py-1.5 bg-emerald-500/15 border border-emerald-500/20 text-emerald-400 rounded-lg text-[10px] font-bold transition flex items-center justify-center gap-1">
-                {lang === 'ar' ? 'مفعل مجاناً 🎉' : 'Free Active 🎉'}
+          {/* Group B: Workspace & Tracking */}
+          <div className="space-y-0.5 lg:space-y-1 border-t border-slate-200 dark:border-[#141824] pt-3 lg:pt-4">
+            {!isSidebarCollapsed && (
+              <div className="px-2 pb-1 text-[9px] lg:text-[10px] font-semibold tracking-wider text-slate-400 dark:text-zinc-500 uppercase">
+                {lang === 'ar' ? 'مساحة العمل' : lang === 'fr' ? 'Espace Personnel' : 'Workspace'}
               </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => { setActiveSidebarTab('watchlist'); setIsSidebarOpen(false); }}
+              title={lang === 'ar' ? 'قائمة المراقبة' : 'Watchlist'}
+              className={`w-full min-h-[34px] lg:min-h-[40px] flex items-center ${isSidebarCollapsed ? 'lg:justify-center px-2 relative' : 'justify-between px-2.5 lg:px-3'} py-1.5 lg:py-2 rounded-lg transition text-start ${
+                activeSidebarTab === 'watchlist'
+                  ? 'bg-amber-50 dark:bg-[#121726] text-slate-900 dark:text-white border border-amber-500/40 dark:border-amber-500/30'
+                  : 'border border-transparent hover:bg-slate-100 dark:hover:bg-[#0D1018] hover:text-slate-900 dark:hover:text-zinc-200'
+              }`}
+            >
+              <span className="flex items-center gap-2 lg:gap-2.5 font-semibold whitespace-nowrap truncate">
+                <Star className="w-3.5 h-3.5 lg:w-4 lg:h-4 shrink-0 text-amber-500 dark:text-amber-400" />
+                {!isSidebarCollapsed && <span>{lang === 'ar' ? 'المفضلة' : lang === 'fr' ? 'Favoris' : 'Watchlist'}</span>}
+              </span>
+              {!isSidebarCollapsed && (
+                <span className="text-[10px] lg:text-[11px] font-mono tabular-nums text-slate-500 dark:text-zinc-500">{watchlist.length}</span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setActiveSidebarTab('alerts'); setIsSidebarOpen(false); }}
+              title={lang === 'ar' ? 'تنبيهات الأسعار' : 'Price Alerts'}
+              className={`w-full min-h-[34px] lg:min-h-[40px] flex items-center ${isSidebarCollapsed ? 'lg:justify-center px-2 relative' : 'justify-between px-2.5 lg:px-3'} py-1.5 lg:py-2 rounded-lg transition text-start ${
+                activeSidebarTab === 'alerts'
+                  ? 'bg-emerald-50 dark:bg-[#121726] text-slate-900 dark:text-white border border-emerald-500/40 dark:border-emerald-500/30'
+                  : 'border border-transparent hover:bg-slate-100 dark:hover:bg-[#0D1018] hover:text-slate-900 dark:hover:text-zinc-200'
+              }`}
+            >
+              <span className="flex items-center gap-2 lg:gap-2.5 font-semibold whitespace-nowrap truncate">
+                <BellRing className={`w-3.5 h-3.5 lg:w-4 lg:h-4 shrink-0 ${priceAlerts.some(a => a.status === 'active') ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-zinc-500'}`} />
+                {!isSidebarCollapsed && <span>{lang === 'ar' ? 'تنبيهات الأسعار' : lang === 'fr' ? 'Alertes Prix' : 'Price Alerts'}</span>}
+              </span>
+              {!isSidebarCollapsed && (
+                <span className={`text-[10px] lg:text-[11px] font-mono tabular-nums font-bold ${
+                  priceAlerts.some(a => a.status === 'active') ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-zinc-500'
+                }`}>
+                  {priceAlerts.filter(a => a.status === 'active').length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setActiveSidebarTab('portfolio'); setIsSidebarOpen(false); }}
+              title={lang === 'ar' ? 'المحفظة' : 'Portfolio'}
+              className={`w-full min-h-[34px] lg:min-h-[40px] flex items-center ${isSidebarCollapsed ? 'lg:justify-center px-2' : 'justify-between px-2.5 lg:px-3'} py-1.5 lg:py-2 rounded-lg transition text-start ${
+                activeSidebarTab === 'portfolio'
+                  ? 'bg-emerald-50 dark:bg-[#121726] text-slate-900 dark:text-white border border-emerald-500/40 dark:border-emerald-500/30'
+                  : 'border border-transparent hover:bg-slate-100 dark:hover:bg-[#0D1018] hover:text-slate-900 dark:hover:text-zinc-200'
+              }`}
+            >
+              <span className="flex items-center gap-2 lg:gap-2.5 font-semibold whitespace-nowrap truncate">
+                <Wallet className={`w-3.5 h-3.5 lg:w-4 lg:h-4 shrink-0 ${activeSidebarTab === 'portfolio' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-zinc-500'}`} />
+                {!isSidebarCollapsed && <span>{lang === 'ar' ? 'المحفظة' : lang === 'fr' ? 'Portefeuille' : 'Portfolio'}</span>}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setActiveSidebarTab('referral'); setIsSidebarOpen(false); }}
+              title={lang === 'ar' ? 'الإحالات' : 'Referral'}
+              className={`w-full min-h-[34px] lg:min-h-[40px] flex items-center ${isSidebarCollapsed ? 'lg:justify-center px-2' : 'justify-between px-2.5 lg:px-3'} py-1.5 lg:py-2 rounded-lg transition text-start ${
+                activeSidebarTab === 'referral'
+                  ? 'bg-emerald-50 dark:bg-[#121726] text-slate-900 dark:text-white border border-emerald-500/40 dark:border-emerald-500/30'
+                  : 'border border-transparent hover:bg-slate-100 dark:hover:bg-[#0D1018] hover:text-slate-900 dark:hover:text-zinc-200'
+              }`}
+            >
+              <span className="flex items-center gap-2 lg:gap-2.5 font-semibold whitespace-nowrap truncate">
+                <Users className={`w-3.5 h-3.5 lg:w-4 lg:h-4 shrink-0 ${activeSidebarTab === 'referral' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-zinc-500'}`} />
+                {!isSidebarCollapsed && <span>{lang === 'ar' ? 'الإحالات' : lang === 'fr' ? 'Parrainage' : 'Referral'}</span>}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => { setActiveSidebarTab('profile'); setIsSidebarOpen(false); }}
+              title={lang === 'ar' ? 'الملف الشخصي' : 'Profile'}
+              className={`w-full min-h-[34px] lg:min-h-[40px] flex items-center ${isSidebarCollapsed ? 'lg:justify-center px-2' : 'justify-between px-2.5 lg:px-3'} py-1.5 lg:py-2 rounded-lg transition text-start ${
+                activeSidebarTab === 'profile'
+                  ? 'bg-emerald-50 dark:bg-[#121726] text-slate-900 dark:text-white border border-emerald-500/40 dark:border-emerald-500/30'
+                  : 'border border-transparent hover:bg-slate-100 dark:hover:bg-[#0D1018] hover:text-slate-900 dark:hover:text-zinc-200'
+              }`}
+            >
+              <span className="flex items-center gap-2 lg:gap-2.5 font-semibold whitespace-nowrap truncate">
+                <User className={`w-3.5 h-3.5 lg:w-4 lg:h-4 shrink-0 ${activeSidebarTab === 'profile' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-zinc-500'}`} />
+                {!isSidebarCollapsed && <span>{lang === 'ar' ? 'الملف الشخصي' : lang === 'fr' ? 'Profil' : 'Profile'}</span>}
+              </span>
+            </button>
+          </div>
+
+          {/* Group C: Compact Controls inside Scrollable Area (never overflows viewport) */}
+          {isSidebarCollapsed ? (
+            <div className="hidden lg:flex flex-col items-center gap-2 border-t border-slate-200 dark:border-[#141824] pt-4">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                title={theme === 'dark' ? (lang === 'ar' ? 'الوضع الواضح' : 'Light Mode') : (lang === 'ar' ? 'الوضع الداكن' : 'Dark Mode')}
+                className="w-9 h-9 rounded-lg border bg-slate-50 dark:bg-[#0C0E14] border-slate-200 dark:border-[#1A1F2D] text-amber-600 dark:text-amber-400 hover:border-emerald-500/40 flex items-center justify-center transition"
+              >
+                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4 text-slate-700" />}
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const next = !alertsEnabled;
+                  setAlertsEnabled(next);
+                  if (next && notificationPermission === 'default') {
+                    await requestBrowserNotificationPermission();
+                  }
+                }}
+                title={alertsEnabled ? (lang === 'ar' ? 'إيقاف التنبيهات المباشرة' : 'Disable Live Alerts') : (lang === 'ar' ? 'تفعيل التنبيهات المباشرة' : 'Enable Live Alerts')}
+                className={`w-9 h-9 rounded-lg border flex items-center justify-center transition ${
+                  alertsEnabled
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
+                    : 'bg-slate-50 dark:bg-[#0C0E14] border-slate-200 dark:border-[#1A1F2D] text-slate-400 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-zinc-200'
+                }`}
+              >
+                <Bell className="w-4 h-4" />
+              </button>
             </div>
           ) : (
-            (!user || user.subscriptionStatus !== 'pro') && (
-              <div className="mx-4 mb-4 bg-gradient-to-br from-[#12100E] to-[#1F170E] border border-amber-500/25 rounded-xl p-3 relative">
-                <h4 className="text-amber-400 font-extrabold text-xs flex items-center gap-1.5 mb-1">
-                  <Crown className="w-3.5 h-3.5 fill-amber-400/20" />
-                  Upgrade to Pro
-                </h4>
-                <p className="text-[10px] text-zinc-400 leading-normal mb-2">Unlock AI Deep Analysis, custom trading setups & 4 networks.</p>
-                <button onClick={() => setShowCheckoutModal(true)} className="w-full py-1.5 bg-amber-500 hover:bg-amber-400 text-black rounded-lg text-[10px] font-bold transition flex items-center justify-center gap-1 shadow-md">
-                  View plans <ChevronRight className="w-3 h-3" />
-                </button>
-              </div>
-            )
-          )}
+            <div className="space-y-2 border-t border-slate-200 dark:border-[#141824] pt-3 lg:pt-4 px-0.5 lg:px-1">
+              {/* Light / Dark Mode Switch */}
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="w-full flex items-center justify-between px-2.5 py-1.5 lg:py-2 bg-slate-50 dark:bg-[#0C0E14] hover:bg-slate-100 dark:hover:bg-[#121622] border border-slate-200 dark:border-[#1A1F2D] rounded-lg text-[10.5px] lg:text-[11px] font-medium text-slate-700 dark:text-zinc-300 transition"
+              >
+                <span className="flex items-center gap-2 whitespace-nowrap">
+                  {theme === 'dark' ? (
+                    <Sun className="w-3.5 h-3.5 text-amber-400" />
+                  ) : (
+                    <Moon className="w-3.5 h-3.5 text-slate-700" />
+                  )}
+                  {lang === 'ar' ? 'مظهر الواجهة' : lang === 'fr' ? 'Thème' : 'Appearance'}
+                </span>
+                <span className="text-[10px] font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                  {theme === 'dark'
+                    ? (lang === 'ar' ? 'داكن' : lang === 'fr' ? 'Sombre' : 'Dark')
+                    : (lang === 'ar' ? 'واضح' : lang === 'fr' ? 'Clair' : 'Light')}
+                </span>
+              </button>
 
-          {/* Enable Alerts Switch Widget */}
-          <div className="mx-4 mb-4 flex items-center justify-between p-2.5 bg-[#0C0E14] border border-[#1A1F2D] rounded-xl text-zinc-400">
-            <span className="text-[10px] font-bold flex items-center gap-1.5">
-              <Bell className="w-3.5 h-3.5 text-emerald-400" /> Enable Alerts
-            </span>
-            <label className="relative inline-flex items-center cursor-pointer">
-              <input type="checkbox" className="sr-only peer" defaultChecked />
-              <div className="w-7 h-4 bg-zinc-800 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-zinc-400 after:border-gray-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-500 peer-checked:after:bg-white"></div>
-            </label>
-          </div>
+              {/* Alerts Monitoring Toggle */}
+              <div className="flex items-center justify-between px-2.5 py-1.5 lg:py-2 bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1A1F2D] rounded-lg">
+                <span className="text-[10.5px] lg:text-[11px] font-medium text-slate-700 dark:text-zinc-300 flex items-center gap-2 whitespace-nowrap">
+                  <Bell className={`w-3.5 h-3.5 ${alertsEnabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-zinc-600'}`} />
+                  {lang === 'ar' ? 'تفعيل التنبيهات' : lang === 'fr' ? 'Alertes actives' : 'Live Alerts'}
+                </span>
+                <label className="relative inline-flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="sr-only peer"
+                    checked={alertsEnabled}
+                    onChange={async (e) => {
+                      const next = e.target.checked;
+                      setAlertsEnabled(next);
+                      if (next && notificationPermission === 'default') {
+                        await requestBrowserNotificationPermission();
+                      }
+                    }}
+                  />
+                  <div className="w-7 h-4 bg-slate-300 dark:bg-zinc-800 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white dark:after:bg-zinc-400 after:border-slate-300 dark:after:border-gray-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-500 peer-checked:after:bg-white"></div>
+                </label>
+              </div>
 
-          {/* Profile User Info Row */}
-          <div className="border-t border-[#141824] p-4 flex items-center justify-between bg-[#06070B]">
-            <div className="flex items-center gap-2 overflow-hidden">
-              <div className="w-8 h-8 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 font-extrabold font-sans shrink-0">
-                {user?.email ? user.email.slice(0, 1).toUpperCase() : 'G'}
+              {/* Compact Plan & Mobile App Quick Actions */}
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 lg:py-2 bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1A1F2D] rounded-lg text-[10.5px] lg:text-[11px]">
+                <span className="text-slate-700 dark:text-zinc-300 font-medium truncate">
+                  {isProUnlocked
+                    ? (lang === 'ar' ? 'باقة PRO مفتوحة مجاناً' : 'PRO Unlocked Free')
+                    : (lang === 'ar' ? 'الترقية إلى PRO' : 'PRO Membership')}
+                </span>
+                {!isProUnlocked && (!user || user.subscriptionStatus !== 'pro') ? (
+                  <button
+                    type="button"
+                    onClick={() => { setShowCheckoutModal(true); setIsSidebarOpen(false); }}
+                    className="text-amber-600 dark:text-amber-400 hover:text-amber-500 dark:hover:text-amber-300 font-bold whitespace-nowrap shrink-0"
+                  >
+                    {lang === 'ar' ? 'ترقية' : 'Upgrade'}
+                  </button>
+                ) : (
+                  <Crown className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                )}
               </div>
-              <div className="overflow-hidden">
-                <span className="text-white font-bold block truncate max-w-[120px]">{user?.email ? user.email.split('@')[0] : 'Guest'}</span>
-                <span className="text-[9px] text-zinc-500 block truncate max-w-[120px]">{user?.email || 'anonymous'}</span>
-              </div>
+
+              <button
+                type="button"
+                onClick={() => { showToast(lang === 'ar' ? 'تطبيق الجوال قادم قريباً!' : 'iOS and Android releases scheduled soon!'); setIsSidebarOpen(false); }}
+                className="w-full flex items-center justify-between px-2.5 py-1.5 lg:py-2 bg-slate-50 dark:bg-[#0C0E14] hover:bg-slate-100 dark:hover:bg-[#121622] border border-slate-200 dark:border-[#1A1F2D] rounded-lg text-[10.5px] lg:text-[11px] text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200 transition"
+              >
+                <span className="flex items-center gap-2 whitespace-nowrap">
+                  <Smartphone className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  {lang === 'ar' ? 'تطبيق الجوال' : 'Mobile App'}
+                </span>
+                <span className="text-[10px] text-amber-600 dark:text-amber-400 font-medium">
+                  {lang === 'ar' ? 'قريباً' : 'Soon'}
+                </span>
+              </button>
             </div>
-            {user ? (
-              <button onClick={handleSignOut} className="p-1.5 hover:bg-red-500/10 text-zinc-500 hover:text-red-400 rounded transition" title="Sign Out">
-                <LogOut className="w-4 h-4" />
+          )}
+        </nav>
+
+        {/* 3. Sticky Bottom Profile Footer */}
+        <div className={`shrink-0 border-t border-slate-200 dark:border-[#141824] p-2.5 lg:p-3 flex items-center ${isSidebarCollapsed ? 'lg:justify-center' : 'justify-between'} bg-slate-50 dark:bg-[#06070B]`}>
+          <button
+            type="button"
+            onClick={() => { setActiveSidebarTab('profile'); setIsSidebarOpen(false); }}
+            className="flex items-center gap-2 lg:gap-2.5 overflow-hidden text-start min-w-0"
+            title={user?.email || 'Guest'}
+          >
+            <div className="w-7 h-7 lg:w-8 lg:h-8 rounded-full bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-600 dark:text-emerald-400 font-extrabold text-[11px] lg:text-xs shrink-0">
+              {user?.email ? user.email.slice(0, 1).toUpperCase() : 'G'}
+            </div>
+            {!isSidebarCollapsed && (
+              <div className="overflow-hidden min-w-0">
+                <span className="text-slate-900 dark:text-white font-bold block truncate text-[11px] lg:text-xs">{user?.email ? user.email.split('@')[0] : 'Guest'}</span>
+                <span className="text-[9.5px] lg:text-[10px] text-slate-500 dark:text-zinc-500 font-mono block truncate">{user?.email || 'anonymous'}</span>
+              </div>
+            )}
+          </button>
+          {!isSidebarCollapsed && (
+            user ? (
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="p-1.5 lg:p-2 hover:bg-red-500/10 text-slate-500 dark:text-zinc-500 hover:text-red-500 dark:hover:text-red-400 rounded-lg transition shrink-0"
+                title="Sign Out"
+              >
+                <LogOut className="w-3.5 h-3.5 lg:w-4 lg:h-4" />
               </button>
             ) : (
-              <button onClick={() => { setAuthMode('login'); setShowAuthModal(true); }} className="p-1.5 hover:bg-emerald-500/10 text-zinc-500 hover:text-emerald-400 rounded transition" title="Log In">
-                <User className="w-4 h-4" />
+              <button
+                type="button"
+                onClick={() => { setAuthMode('login'); setShowAuthModal(true); setIsSidebarOpen(false); }}
+                className="p-1.5 lg:p-2 hover:bg-emerald-500/10 text-slate-500 dark:text-zinc-500 hover:text-emerald-600 dark:hover:text-emerald-400 rounded-lg transition shrink-0"
+                title="Log In"
+              >
+                <User className="w-3.5 h-3.5 lg:w-4 lg:h-4" />
               </button>
-            )}
-          </div>
-
+            )
+          )}
         </div>
-      </div>
+      </aside>
+
+      {/* MOBILE BOTTOM THUMB NAVIGATION BAR (48px compact) */}
+      <nav
+        aria-label={lang === 'ar' ? 'التنقل السريع للهواتف' : 'Mobile quick navigation'}
+        className="lg:hidden fixed bottom-0 inset-x-0 h-12 bg-white/95 dark:bg-[#08090E]/95 backdrop-blur-md border-t border-slate-200 dark:border-[#141824] z-30 grid grid-cols-5 items-center px-1"
+      >
+        <button
+          type="button"
+          onClick={() => { setActiveSidebarTab('live-signals'); setIsSidebarOpen(false); }}
+          className={`flex flex-col items-center justify-center h-full gap-0.5 text-[9px] font-semibold transition ${
+            activeSidebarTab === 'live-signals' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-zinc-300'
+          }`}
+        >
+          <Zap className="w-3.5 h-3.5" />
+          <span className="truncate max-w-[56px]">{lang === 'ar' ? 'الإشارات' : 'Signals'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => { setActiveSidebarTab('smart-money'); setIsSidebarOpen(false); }}
+          className={`flex flex-col items-center justify-center h-full gap-0.5 text-[9px] font-semibold transition ${
+            activeSidebarTab === 'smart-money' ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-zinc-300'
+          }`}
+        >
+          <Crown className="w-3.5 h-3.5" />
+          <span className="truncate max-w-[56px]">{lang === 'ar' ? 'الأذكياء' : 'Smart'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => { setActiveSidebarTab('watchlist'); setIsSidebarOpen(false); }}
+          className={`flex flex-col items-center justify-center h-full gap-0.5 text-[9px] font-semibold transition ${
+            activeSidebarTab === 'watchlist' ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-zinc-300'
+          }`}
+        >
+          <Star className="w-3.5 h-3.5" />
+          <span className="truncate max-w-[56px]">
+            {lang === 'ar' ? 'المفضلة' : 'Saved'}{watchlist.length > 0 ? ` (${watchlist.length})` : ''}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => { setActiveSidebarTab('alerts'); setIsSidebarOpen(false); }}
+          className={`flex flex-col items-center justify-center h-full gap-0.5 text-[9px] font-semibold transition ${
+            activeSidebarTab === 'alerts' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-zinc-300'
+          }`}
+        >
+          <BellRing className="w-3.5 h-3.5" />
+          <span className="truncate max-w-[56px]">
+            {lang === 'ar' ? 'التنبيهات' : 'Alerts'}
+            {priceAlerts.filter(a => a.status === 'active').length > 0 ? ` (${priceAlerts.filter(a => a.status === 'active').length})` : ''}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setIsSidebarOpen(true)}
+          className={`flex flex-col items-center justify-center h-full gap-0.5 text-[9px] font-semibold transition ${
+            isSidebarOpen ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-zinc-300'
+          }`}
+        >
+          <Menu className="w-3.5 h-3.5" />
+          <span className="truncate max-w-[56px]">{lang === 'ar' ? 'المزيد' : 'Menu'}</span>
+        </button>
+      </nav>
 
       {/* MAIN CONTENT AREA */}
-      <div className="flex-1 min-h-screen bg-[#05060A] overflow-y-auto px-4 lg:px-8 py-6 relative">
+      <main className="flex-1 min-w-0 min-h-screen bg-[#F4F6FA] dark:bg-[#05060A] overflow-x-hidden px-2 sm:px-6 lg:px-8 py-2.5 sm:py-4 lg:py-6 pb-16 lg:pb-8 relative transition-colors duration-150">
         
-        {/* Languages Switcher & Connection Status Bar */}
-        <div className="flex justify-between items-center mb-4 font-mono text-[10px] text-zinc-500">
-          <div className="flex items-center gap-2">
-            <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            <span>SECURE CRYPTO TERMINAL CONNECTED // PORT: 3000</span>
+        {/* Languages Switcher, Theme Toggle & Connection Status Bar */}
+        <div className="flex justify-between items-center mb-2.5 sm:mb-4 font-mono text-[9px] sm:text-[10px] text-slate-500 dark:text-zinc-500">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+            <span className="inline-block w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
+            <span className="truncate">SECURE CRYPTO TERMINAL CONNECTED // PORT: 3000</span>
           </div>
-          <div className="hidden lg:flex items-center gap-3">
+          <div className="hidden lg:flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              id="desktop-theme-toggle"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? (lang === 'ar' ? 'تفعيل الوضع الواضح' : 'Switch to Light Mode') : (lang === 'ar' ? 'تفعيل الوضع الداكن' : 'Switch to Dark Mode')}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] hover:border-emerald-500/40 text-slate-700 dark:text-zinc-200 transition font-sans text-[11px] font-semibold"
+            >
+              {theme === 'dark' ? (
+                <>
+                  <Sun className="w-3.5 h-3.5 text-amber-400" />
+                  <span>{lang === 'ar' ? 'الوضع الواضح' : lang === 'fr' ? 'Mode Clair' : 'Light Mode'}</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="w-3.5 h-3.5 text-slate-700" />
+                  <span>{lang === 'ar' ? 'الوضع الداكن' : lang === 'fr' ? 'Mode Sombre' : 'Dark Mode'}</span>
+                </>
+              )}
+            </button>
+            <div className="w-[1px] h-3.5 bg-slate-300 dark:bg-[#1C2030]"></div>
             <Globe className="w-3.5 h-3.5" />
-            <button onClick={() => setLang('en')} className={`hover:text-white px-1.5 ${lang === 'en' ? 'text-emerald-400 font-bold' : ''}`}>EN</button>
-            <button onClick={() => setLang('fr')} className={`hover:text-white px-1.5 ${lang === 'fr' ? 'text-emerald-400 font-bold' : ''}`}>FR</button>
-            <button onClick={() => setLang('ar')} className={`hover:text-white px-1.5 ${lang === 'ar' ? 'text-emerald-400 font-bold' : ''}`}>العربية</button>
+            <button onClick={() => setLang('en')} className={`hover:text-slate-900 dark:hover:text-white px-1.5 ${lang === 'en' ? 'text-emerald-600 dark:text-emerald-400 font-bold' : ''}`}>EN</button>
+            <button onClick={() => setLang('fr')} className={`hover:text-slate-900 dark:hover:text-white px-1.5 ${lang === 'fr' ? 'text-emerald-600 dark:text-emerald-400 font-bold' : ''}`}>FR</button>
+            <button onClick={() => setLang('ar')} className={`hover:text-slate-900 dark:hover:text-white px-1.5 ${lang === 'ar' ? 'text-emerald-600 dark:text-emerald-400 font-bold' : ''}`}>العربية</button>
           </div>
         </div>
 
         {/* Real-time Global Crypto Market Indices Indicator Strip */}
-        <div className="mb-6 bg-[#08090E] border border-[#141824] rounded-2xl p-4">
-          <div className="flex items-center justify-between mb-2.5 font-mono">
-            <span className="text-[10px] text-zinc-400 font-bold tracking-wider uppercase flex items-center gap-1.5 relative">
-              <span className="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-ping shrink-0"></span>
-              <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 absolute left-0.5 top-1 shrink-0"></span>
+        <div className="mb-3.5 sm:mb-6 bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#141824] rounded-xl sm:rounded-2xl p-2.5 sm:p-4 shadow-xs dark:shadow-none">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 mb-2 sm:mb-2.5 font-mono">
+            <span className="text-[9px] sm:text-[10px] text-slate-600 dark:text-zinc-400 font-bold tracking-wider uppercase flex items-center gap-1.5 relative">
+              <span className="inline-block w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-emerald-400 animate-ping shrink-0"></span>
+              <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 absolute left-0 sm:left-0.5 top-1 shrink-0"></span>
               <span className="ml-1">
-                {lang === 'ar' ? 'مؤشرات أسواق العملات الرقمية المباشرة (Binance)' : lang === 'fr' ? 'INDICES CRYPTO EN DIRECT (Binance)' : 'LIVE GLOBAL CRYPTO INDICES (Binance)'}
+                {lang === 'ar'
+                  ? 'مؤشرات الأسواق المباشرة (1ث)'
+                  : lang === 'fr'
+                  ? 'INDICES CRYPTO EN DIRECT (1s)'
+                  : 'LIVE GLOBAL CRYPTO INDICES (1s Feed)'}
               </span>
             </span>
-            <span className="text-[9px] text-zinc-600 font-mono hidden sm:inline">
-              {lang === 'ar' ? 'تحديث تلقائي فوري' : lang === 'fr' ? 'Mise à jour automatique' : 'Auto-syncing active'}
-            </span>
+            <div className="flex items-center gap-1.5 sm:gap-2 text-[8.5px] sm:text-[9px] font-mono">
+              <span className={`px-1.5 py-0.5 rounded border font-bold ${isLiveStreamConnected ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 dark:border-emerald-500/25' : 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30 dark:border-amber-500/25'}`}>
+                {isLiveStreamConnected ? (lang === 'ar' ? 'بث مباشر 1ث' : '1s STREAM LIVE') : (lang === 'ar' ? 'مزامنة تلقائية' : 'AUTO-SYNC')}
+              </span>
+              <span className="text-slate-500 dark:text-zinc-500 hidden sm:inline">
+                {lastStreamTime || terminalClock} {liveTick > 0 ? `· #${liveTick}` : ''}
+              </span>
+            </div>
           </div>
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-1.5 sm:gap-3">
             {marketIndices.length === 0 ? (
-              // Loading state skeleton
               Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="bg-[#0C0E14] border border-[#1C2030]/60 rounded-xl p-3 animate-pulse flex flex-col gap-1.5">
-                  <div className="h-3 w-8 bg-zinc-800 rounded"></div>
-                  <div className="h-4 w-16 bg-zinc-800 rounded"></div>
+                <div key={i} className="bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030]/60 rounded-lg sm:rounded-xl p-2 sm:p-3 animate-pulse flex flex-col gap-1.5">
+                  <div className="h-2.5 sm:h-3 w-8 bg-slate-200 dark:bg-zinc-800 rounded"></div>
+                  <div className="h-3.5 sm:h-4 w-16 bg-slate-200 dark:bg-zinc-800 rounded"></div>
                 </div>
               ))
             ) : (
               marketIndices.map((idx, i) => {
                 const isPositive = idx.change24h >= 0;
+                const tickDir = indexTickDir[idx.symbol] || 'flat';
                 return (
                   <div 
-                    key={i} 
-                    className="bg-[#0C0E14] border border-[#1C2030] rounded-xl p-3 hover:border-emerald-500/30 transition flex flex-col justify-between font-mono"
+                    key={idx.symbol || i} 
+                    className={`border rounded-lg sm:rounded-xl p-2 sm:p-3 transition-colors duration-300 flex flex-col justify-between font-mono relative group ${
+                      tickDir === 'up'
+                        ? 'border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/10'
+                        : tickDir === 'down'
+                        ? 'border-red-500/50 bg-red-50 dark:bg-red-950/10'
+                        : 'bg-slate-50 dark:bg-[#0C0E14] border-slate-200 dark:border-[#1C2030] hover:border-emerald-500/40'
+                    }`}
                   >
-                    <div className="flex justify-between items-center">
-                      <span className="text-[11px] font-bold text-zinc-400">{idx.symbol}</span>
-                      <span className={`text-[9px] font-extrabold ${isPositive ? 'text-emerald-400' : 'text-red-400'}`}>
-                        {isPositive ? '▲' : '▼'} {idx.change24h.toFixed(2)}%
+                    <div className="flex justify-between items-center gap-1">
+                      <span className="text-[10px] sm:text-[11px] font-bold text-slate-800 dark:text-zinc-300 flex items-center gap-1 min-w-0">
+                        <TokenAvatar symbol={idx.symbol} imageUrl={idx.imageUrl} size="xs" />
+                        <span className="truncate">{idx.symbol}</span>
+                        {tickDir !== 'flat' && (
+                          <span className={`text-[8px] ${tickDir === 'up' ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+                            {tickDir === 'up' ? '▲' : '▼'}
+                          </span>
+                        )}
                       </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className={`text-[8px] sm:text-[9px] font-extrabold ${isPositive ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+                          {isPositive ? '▲' : '▼'} {idx.change24h.toFixed(2)}%
+                        </span>
+                        <button
+                          onClick={() => {
+                            setAlertFormAssetKey(`INDEX:${idx.symbol}`);
+                            setAlertFormTarget((idx.price * 1.02).toFixed(idx.price >= 1 ? 2 : 5));
+                            setAlertFormCondition('above');
+                            setActiveSidebarTab('alerts');
+                          }}
+                          title={lang === 'ar' ? `ضبط تنبيه سعر لـ ${idx.symbol}` : `Set price alert for ${idx.symbol}`}
+                          className="text-slate-400 dark:text-zinc-600 hover:text-emerald-600 dark:hover:text-emerald-400 transition p-0.5"
+                        >
+                          <Bell className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="mt-1.5 flex flex-col">
-                      <span className="text-sm font-extrabold text-white">
-                        ${idx.price >= 1 ? idx.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : idx.price.toFixed(4)}
+                    <div className="mt-1 sm:mt-1.5 flex flex-col">
+                      <span className={`text-xs sm:text-sm font-extrabold transition-colors duration-300 tabular-nums ${
+                        tickDir === 'up' ? 'text-emerald-600 dark:text-emerald-300' : tickDir === 'down' ? 'text-red-600 dark:text-red-300' : 'text-slate-900 dark:text-white'
+                      }`}>
+                        ${idx.price >= 1 ? idx.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : idx.price.toFixed(5)}
                       </span>
-                      <div className="flex justify-between text-[8px] text-zinc-500 mt-1">
-                        <span>H: {idx.high >= 1 ? idx.high.toLocaleString(undefined, { maximumFractionDigits: 1 }) : idx.high.toFixed(3)}</span>
-                        <span>L: {idx.low >= 1 ? idx.low.toLocaleString(undefined, { maximumFractionDigits: 1 }) : idx.low.toFixed(3)}</span>
+                      <div className="flex justify-between text-[7.5px] sm:text-[8px] text-slate-500 dark:text-zinc-500 mt-0.5 sm:mt-1 tabular-nums">
+                        <span>H: {idx.high >= 1 ? idx.high.toLocaleString(undefined, { maximumFractionDigits: 2 }) : idx.high.toFixed(4)}</span>
+                        <span>L: {idx.low >= 1 ? idx.low.toLocaleString(undefined, { maximumFractionDigits: 2 }) : idx.low.toFixed(4)}</span>
                       </div>
                     </div>
                   </div>
@@ -1270,6 +2426,61 @@ export default function App() {
           </div>
         </div>
 
+        {/* LIVE TRIGGERED PRICE ALERT BANNER */}
+        <AnimatePresence>
+          {triggeredBanner && (
+            <motion.div
+              initial={{ opacity: 0, y: -12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -12 }}
+              className="mb-3.5 sm:mb-6 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-400 dark:border-emerald-500/50 rounded-xl sm:rounded-2xl p-2.5 sm:p-4 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 font-mono shadow-lg dark:shadow-[0_0_25px_rgba(16,185,129,0.2)]"
+            >
+              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                <TokenAvatar
+                  symbol={triggeredBanner.symbol}
+                  imageUrl={
+                    marketIndices.find(i => i.symbol === triggeredBanner.symbol)?.imageUrl ||
+                    trendingTokens.find(
+                      t => t.pair.pairAddress === triggeredBanner.pairAddress || t.pair.baseToken.symbol.toUpperCase() === triggeredBanner.symbol.toUpperCase()
+                    )?.pair.info?.imageUrl
+                  }
+                  size="md"
+                />
+                <div className="p-1.5 sm:p-2 rounded-lg sm:rounded-xl bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 animate-pulse shrink-0">
+                  <BellRing className="w-4 h-4 sm:w-5 sm:h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[11px] sm:text-xs font-extrabold text-emerald-800 dark:text-emerald-300 uppercase tracking-wider truncate">
+                    {lang === 'ar' ? `تم تفعيل تنبيه السعر: ${triggeredBanner.symbol}` : `PRICE THRESHOLD REACHED: ${triggeredBanner.symbol}`}
+                  </div>
+                  <div className="text-[10px] sm:text-[11px] text-slate-700 dark:text-zinc-300 mt-0.5">
+                    {lang === 'ar'
+                      ? `السعر الحالي $${triggeredBanner.triggeredPrice} ${triggeredBanner.condition === 'above' ? 'تجاوز' : 'انخفض عن'} الهدف $${triggeredBanner.targetPrice}`
+                      : `Live price $${triggeredBanner.triggeredPrice} crossed ${triggeredBanner.condition} target $${triggeredBanner.targetPrice}`}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <button
+                  onClick={() => {
+                    setActiveSidebarTab('alerts');
+                    setTriggeredBanner(null);
+                  }}
+                  className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg bg-emerald-600 dark:bg-emerald-500 text-white dark:text-black text-[10px] sm:text-[11px] font-bold hover:bg-emerald-500 dark:hover:bg-emerald-400 transition"
+                >
+                  {lang === 'ar' ? 'عرض التنبيهات' : 'View Alerts'}
+                </button>
+                <button
+                  onClick={() => setTriggeredBanner(null)}
+                  className="p-1 text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white transition"
+                >
+                  <X className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* Dynamic Multi-View Panel Router */}
         <AnimatePresence mode="wait">
           {activeSidebarTab === 'live-signals' || activeSidebarTab === 'smart-money' || activeSidebarTab === 'watchlist' ? (
@@ -1278,31 +2489,51 @@ export default function App() {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
-              className="space-y-6"
+              className="space-y-3.5 sm:space-y-6"
             >
-              {/* Header Title Area - Styled exactly like the screenshot */}
-              <div className="flex justify-between items-end">
-                <div>
-                  <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2">
-                    <Zap className="w-6 h-6 text-emerald-400 fill-emerald-400/20" />
+              {/* Header Title Area */}
+              <div className="flex flex-wrap justify-between items-end gap-2 sm:gap-3">
+                <div className="min-w-0">
+                  <h1 className="text-base sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-1.5 sm:gap-2">
+                    <Zap className="w-4 h-4 sm:w-6 sm:h-6 text-emerald-600 dark:text-emerald-400 fill-emerald-500/20 dark:fill-emerald-400/20 shrink-0" />
                     {activeSidebarTab === 'watchlist' ? 'Saved Watchlist' : activeSidebarTab === 'smart-money' ? 'Smart Money Signals' : 'Live Signals'}
                   </h1>
-                  <p className="text-zinc-500 text-xs mt-1.5 font-mono">
-                    {filteredTokens.length} signals · auto-refresh every 12s · click for details · {lang === 'ar' ? 'باقات PRO متاحة مجاناً للجميع مؤقتاً' : 'PRO features are unlocked for free temporarily'}
-                  </p>
+                  <div className="text-slate-500 dark:text-zinc-500 text-[10px] sm:text-xs mt-1 sm:mt-1.5 font-mono flex flex-wrap items-center gap-1.5 sm:gap-2">
+                    <span>
+                      {filteredTokens.length} {lang === 'ar' ? 'عملة مرصودة' : 'signals'} · {lang === 'ar' ? 'منصات وشبكات · 1ث' : lang === 'fr' ? 'CEX & DEX en direct · flux 1s' : 'CEX & DEX · 1s live stream'}
+                    </span>
+                    {cexCatalogSize > 0 && (
+                      <button
+                        onClick={() => setActiveChainFilter('cex')}
+                        className="px-1.5 py-0.5 sm:px-2 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35 dark:border-amber-500/30 text-[9px] sm:text-[10px] font-bold hover:bg-amber-500/25 transition flex items-center gap-1"
+                      >
+                        <Landmark className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+                        {cexCatalogSize}+ {lang === 'ar' ? 'عملة بالمنصات (Binance / OKX / Bybit)' : 'CEX Listed'}
+                      </button>
+                    )}
+                    {newTokensCount > 0 && (
+                      <button
+                        onClick={() => setActiveChainFilter('new')}
+                        className="px-1.5 py-0.5 sm:px-2 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/35 dark:border-emerald-500/30 text-[9px] sm:text-[10px] font-bold hover:bg-emerald-500/25 transition"
+                      >
+                        ✦ {newTokensCount} {lang === 'ar' ? 'عملة جديدة' : 'NEW'}
+                        {latestNewToken ? ` ($${latestNewToken.symbol})` : ''}
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <button 
                   onClick={fetchTrending}
                   disabled={isRefreshingTrending}
-                  className="px-3.5 py-1.5 bg-[#0C0E14] border border-[#1C2030] text-zinc-300 hover:text-white rounded-lg text-xs font-mono font-bold flex items-center gap-2 transition"
+                  className="px-2.5 py-1 sm:px-3.5 sm:py-1.5 bg-white dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] text-slate-700 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white rounded-lg text-[10px] sm:text-xs font-mono font-bold flex items-center gap-1.5 sm:gap-2 transition shrink-0"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingTrending ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`w-3 h-3 sm:w-3.5 sm:h-3.5 ${isRefreshingTrending ? 'animate-spin' : ''}`} />
                   Refresh
                 </button>
               </div>
 
               {/* INTERACTIVE BENTO CARD METRICS BLOCK */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-4">
                 {/* 1. Elite Moonshots (+90) */}
                 <div 
                   id="metric-moonshot-signals"
@@ -1310,35 +2541,35 @@ export default function App() {
                     setActiveScoreFilter('90');
                     showToast(lang === 'ar' ? "تمت التصفية الفورية للعملات ذات المعدل الصاروخي +90!" : lang === 'fr' ? "Filtre immédiat des scores +90 !" : "Filtered elite +90 candidates instantly!");
                   }}
-                  className={`border rounded-2xl p-4 cursor-pointer transition-all duration-300 relative overflow-hidden flex flex-col justify-between ${
+                  className={`border rounded-xl sm:rounded-2xl p-2.5 sm:p-4 cursor-pointer transition-all duration-300 relative overflow-hidden flex flex-col justify-between ${
                     activeScoreFilter === '90' 
-                    ? 'bg-[#1D160E] border-amber-500 shadow-[0_0_20px_rgba(245,158,11,0.25)] text-white' 
-                    : 'bg-[#08090E] border-[#141824] text-zinc-400 hover:border-amber-500/40 hover:text-zinc-200'
+                    ? 'bg-amber-50 dark:bg-[#1D160E] border-amber-500 shadow-[0_0_20px_rgba(245,158,11,0.18)] text-slate-900 dark:text-white' 
+                    : 'bg-white dark:bg-[#08090E] border-slate-200 dark:border-[#141824] text-slate-600 dark:text-zinc-400 hover:border-amber-500/40 hover:text-slate-900 dark:hover:text-zinc-200'
                   }`}
                 >
-                  <div className="flex justify-between items-start mb-2">
-                    <div className="p-2 rounded-xl bg-amber-500/10">
-                      <Crown className={`w-5 h-5 ${activeScoreFilter === '90' ? 'text-amber-400' : 'text-amber-500'}`} />
+                  <div className="flex justify-between items-start mb-1.5 sm:mb-2">
+                    <div className="p-1.5 sm:p-2 rounded-lg sm:rounded-xl bg-amber-500/10">
+                      <Crown className={`w-3.5 h-3.5 sm:w-5 sm:h-5 ${activeScoreFilter === '90' ? 'text-amber-500 dark:text-amber-400' : 'text-amber-600 dark:text-amber-500'}`} />
                     </div>
                     {activeScoreFilter === '90' ? (
-                      <span className="text-[10px] bg-amber-500 text-black font-extrabold px-2 py-0.5 rounded-full uppercase tracking-widest animate-pulse font-mono">
+                      <span className="text-[9px] sm:text-[10px] bg-amber-500 text-black font-extrabold px-1.5 sm:px-2 py-0.5 rounded-full uppercase tracking-wider animate-pulse font-mono">
                         {lang === 'ar' ? 'صاروخي' : 'Moonshot'}
                       </span>
                     ) : (
-                      <span className="text-[10px] bg-amber-500/10 text-amber-400 font-bold px-2 py-0.5 rounded-full font-mono">
+                      <span className="text-[9px] sm:text-[10px] bg-amber-500/10 text-amber-700 dark:text-amber-400 font-bold px-1.5 sm:px-2 py-0.5 rounded-full font-mono">
                         +90
                       </span>
                     )}
                   </div>
                   <div>
-                    <span className="text-2xl font-black text-amber-400 font-mono block flex items-center gap-1.5">
+                    <span className="text-lg sm:text-2xl font-black text-amber-600 dark:text-amber-400 font-mono flex items-center gap-1 sm:gap-1.5 tabular-nums">
                       {trendingTokens.filter(tok => tok.metrics.score >= 90).length}
-                      <span className="text-xs font-semibold text-zinc-500 font-sans">/ {trendingTokens.length}</span>
+                      <span className="text-[10px] sm:text-xs font-semibold text-slate-500 dark:text-zinc-500 font-sans">/ {trendingTokens.length}</span>
                     </span>
-                    <span className="text-[11px] font-bold block mt-1 text-white">
+                    <span className="text-[10px] sm:text-[11px] font-bold block mt-0.5 sm:mt-1 text-slate-900 dark:text-white">
                       {lang === 'ar' ? 'معدل صاروخي (+90)' : lang === 'fr' ? 'Candidats Moonshot (+90)' : 'Elite Moonshots (+90)'}
                     </span>
-                    <span className="text-[9px] text-zinc-400 block mt-0.5 font-mono">
+                    <span className="text-[8px] sm:text-[9px] text-slate-500 dark:text-zinc-400 block mt-0.5 font-mono truncate">
                       {lang === 'ar' ? 'الاحتمالية القصوى للانفجار' : lang === 'fr' ? 'Potentiel extrême' : 'Highest probability breakout'}
                     </span>
                   </div>
@@ -1351,36 +2582,99 @@ export default function App() {
                     setActiveScoreFilter('80');
                     showToast(lang === 'ar' ? "تمت التصفية المتزامنة للعملات ذات المعدل +80 فوراً!" : lang === 'fr' ? "Filtre immédiat des scores +80 !" : "Filtered high scoring +80 signals simultaneously & instantly!");
                   }}
-                  className={`border rounded-2xl p-4 cursor-pointer transition-all duration-300 relative overflow-hidden flex flex-col justify-between ${
+                  className={`border rounded-xl sm:rounded-2xl p-2.5 sm:p-4 cursor-pointer transition-all duration-300 relative overflow-hidden flex flex-col justify-between ${
                     activeScoreFilter === '80' 
-                    ? 'bg-[#0F1D1A] border-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.25)] text-white' 
-                    : 'bg-[#08090E] border-[#141824] text-zinc-400 hover:border-emerald-500/40 hover:text-zinc-200'
+                    ? 'bg-emerald-50 dark:bg-[#0F1D1A] border-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.18)] text-slate-900 dark:text-white' 
+                    : 'bg-white dark:bg-[#08090E] border-slate-200 dark:border-[#141824] text-slate-600 dark:text-zinc-400 hover:border-emerald-500/40 hover:text-slate-900 dark:hover:text-zinc-200'
                   }`}
                 >
-                  <div className="flex justify-between items-start mb-2">
-                    <div className="p-2 rounded-xl bg-emerald-500/10">
-                      <Sparkles className={`w-5 h-5 ${activeScoreFilter === '80' ? 'text-emerald-400 animate-bounce' : 'text-emerald-500'}`} />
+                  <div className="flex justify-between items-start mb-1.5 sm:mb-2">
+                    <div className="p-1.5 sm:p-2 rounded-lg sm:rounded-xl bg-emerald-500/10">
+                      <Sparkles className={`w-3.5 h-3.5 sm:w-5 sm:h-5 ${activeScoreFilter === '80' ? 'text-emerald-600 dark:text-emerald-400 animate-bounce' : 'text-emerald-600 dark:text-emerald-500'}`} />
                     </div>
-                    {activeScoreFilter === '80' ? (
-                      <span className="text-[10px] bg-emerald-500 text-black font-extrabold px-2 py-0.5 rounded-full uppercase tracking-widest animate-pulse font-mono">
-                        {lang === 'ar' ? 'ممتاز' : 'Premium'}
-                      </span>
-                    ) : (
-                      <span className="text-[10px] bg-emerald-500/10 text-emerald-400 font-bold px-2 py-0.5 rounded-full font-mono">
-                        +80
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1 sm:gap-1.5">
+                      <button
+                        type="button"
+                        id="high-signals-alert-settings-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openHighSignalAlertModal();
+                        }}
+                        title={
+                          lang === 'ar'
+                            ? 'إعدادات تنبيهات عملات الإشارات القوية (+80)'
+                            : lang === 'fr'
+                            ? 'Paramètres d’alerte Signaux Élevés (+80)'
+                            : 'Alert Settings for High Signal (+80) Tokens'
+                        }
+                        aria-label="Alert Settings"
+                        className="p-1 sm:p-1.5 rounded-md sm:rounded-lg bg-slate-100 dark:bg-[#0C0E14] hover:bg-emerald-500/20 text-slate-600 dark:text-zinc-400 hover:text-emerald-600 dark:hover:text-emerald-400 border border-slate-200 dark:border-[#1C2030] hover:border-emerald-500/40 transition"
+                      >
+                        <SlidersHorizontal className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                      </button>
+                      {activeScoreFilter === '80' ? (
+                        <span className="text-[9px] sm:text-[10px] bg-emerald-500 text-black font-extrabold px-1.5 sm:px-2 py-0.5 rounded-full uppercase tracking-wider animate-pulse font-mono">
+                          {lang === 'ar' ? 'ممتاز' : 'Premium'}
+                        </span>
+                      ) : (
+                        <span className="text-[9px] sm:text-[10px] bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-bold px-1.5 sm:px-2 py-0.5 rounded-full font-mono">
+                          +80
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div>
-                    <span className="text-2xl font-black text-emerald-400 font-mono block flex items-center gap-1.5">
-                      {trendingTokens.filter(tok => tok.metrics.score >= 80).length}
-                      <span className="text-xs font-semibold text-zinc-500 font-sans">/ {trendingTokens.length}</span>
-                    </span>
-                    <span className="text-[11px] font-bold block mt-1 text-white">
+                    <div className="flex items-baseline justify-between gap-1 sm:gap-2">
+                      <span className="text-lg sm:text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono flex items-center gap-1 sm:gap-1.5 tabular-nums">
+                        {trendingTokens.filter(tok => tok.metrics.score >= 80).length}
+                        <span className="text-[10px] sm:text-xs font-semibold text-slate-500 dark:text-zinc-500 font-sans">/ {trendingTokens.length}</span>
+                      </span>
+                      {highScoreTrend.currentScore > 0 && (
+                        <span
+                          data-testid="high-signals-trend"
+                          title={
+                            lang === 'ar'
+                              ? `اتجاه الزخم: المتوسط الحالي ${highScoreTrend.currentScore.toFixed(1)} مقابل متوسط آخر دقيقة ${highScoreTrend.avg1m.toFixed(1)}`
+                              : `Trend Direction: Current avg ${highScoreTrend.currentScore.toFixed(1)} vs 1m historical avg ${highScoreTrend.avg1m.toFixed(1)}`
+                          }
+                          className={`inline-flex items-center gap-0.5 sm:gap-1 px-1 sm:px-1.5 py-0.5 rounded-md text-[8.5px] sm:text-[10px] font-mono font-extrabold border ${
+                            highScoreTrend.direction === 'up'
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/35'
+                              : highScoreTrend.direction === 'down'
+                              ? 'bg-red-500/15 text-red-700 dark:text-red-400 border-red-500/35'
+                              : 'bg-slate-100 dark:bg-zinc-800/70 text-slate-600 dark:text-zinc-400 border-slate-300 dark:border-zinc-700/60'
+                          }`}
+                        >
+                          {highScoreTrend.direction === 'up' ? (
+                            <TrendingUp className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-emerald-600 dark:text-emerald-400" />
+                          ) : highScoreTrend.direction === 'down' ? (
+                            <TrendingDown className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-red-600 dark:text-red-400" />
+                          ) : (
+                            <Activity className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-slate-500 dark:text-zinc-400" />
+                          )}
+                          <span>
+                            {highScoreTrend.delta > 0 ? '+' : ''}
+                            {highScoreTrend.delta.toFixed(1)}
+                          </span>
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[10px] sm:text-[11px] font-bold block mt-0.5 sm:mt-1 text-slate-900 dark:text-white">
                       {lang === 'ar' ? 'معدل مرتفع (+80)' : lang === 'fr' ? 'Scores Élevés (+80)' : 'High Ratings (+80)'}
                     </span>
-                    <span className="text-[9px] text-zinc-400 block mt-0.5 font-mono">
-                      {lang === 'ar' ? 'زخم صعودي قوي وممتاز' : lang === 'fr' ? 'Momentum très robuste' : 'Strong bullish momentum'}
+                    <span className="text-[8px] sm:text-[9px] text-slate-500 dark:text-zinc-400 mt-0.5 font-mono flex items-center justify-between gap-1">
+                      <span className="truncate">{lang === 'ar' ? 'زخم صعودي قوي' : lang === 'fr' ? 'Momentum robuste' : 'Strong bullish momentum'}</span>
+                      {highScoreTrend.avg1m > 0 && (
+                        <span className={`shrink-0 ${
+                          highScoreTrend.direction === 'up'
+                            ? 'text-emerald-600 dark:text-emerald-400 font-bold'
+                            : highScoreTrend.direction === 'down'
+                            ? 'text-red-600 dark:text-red-400 font-bold'
+                            : 'text-slate-500 dark:text-zinc-500'
+                        }`}>
+                          {highScoreTrend.currentScore.toFixed(1)}/{highScoreTrend.avg1m.toFixed(1)}
+                        </span>
+                      )}
                     </span>
                   </div>
                 </div>
@@ -1392,35 +2686,35 @@ export default function App() {
                     setActiveScoreFilter('70');
                     showToast(lang === 'ar' ? "تمت تصفية العملات ذات المعدل +70 فوراً وبنجاح!" : lang === 'fr' ? "Filtre immédiat des scores +70 !" : "Filtered moderate +70 signals instantly!");
                   }}
-                  className={`border rounded-2xl p-4 cursor-pointer transition-all duration-300 relative overflow-hidden flex flex-col justify-between ${
+                  className={`border rounded-xl sm:rounded-2xl p-2.5 sm:p-4 cursor-pointer transition-all duration-300 relative overflow-hidden flex flex-col justify-between ${
                     activeScoreFilter === '70' 
-                    ? 'bg-[#1C130D] border-orange-500 shadow-[0_0_20px_rgba(249,115,22,0.25)] text-white' 
-                    : 'bg-[#08090E] border-[#141824] text-zinc-400 hover:border-orange-500/40 hover:text-zinc-200'
+                    ? 'bg-orange-50 dark:bg-[#1C130D] border-orange-500 shadow-[0_0_20px_rgba(249,115,22,0.18)] text-slate-900 dark:text-white' 
+                    : 'bg-white dark:bg-[#08090E] border-slate-200 dark:border-[#141824] text-slate-600 dark:text-zinc-400 hover:border-orange-500/40 hover:text-slate-900 dark:hover:text-zinc-200'
                   }`}
                 >
-                  <div className="flex justify-between items-start mb-2">
-                    <div className="p-2 rounded-xl bg-orange-500/10">
-                      <Flame className={`w-5 h-5 ${activeScoreFilter === '70' ? 'text-orange-400' : 'text-orange-500'}`} />
+                  <div className="flex justify-between items-start mb-1.5 sm:mb-2">
+                    <div className="p-1.5 sm:p-2 rounded-lg sm:rounded-xl bg-orange-500/10">
+                      <Flame className={`w-3.5 h-3.5 sm:w-5 sm:h-5 ${activeScoreFilter === '70' ? 'text-orange-600 dark:text-orange-400' : 'text-orange-600 dark:text-orange-500'}`} />
                     </div>
                     {activeScoreFilter === '70' ? (
-                      <span className="text-[10px] bg-orange-500 text-black font-extrabold px-2 py-0.5 rounded-full uppercase tracking-widest animate-pulse font-mono">
+                      <span className="text-[9px] sm:text-[10px] bg-orange-500 text-black font-extrabold px-1.5 sm:px-2 py-0.5 rounded-full uppercase tracking-wider animate-pulse font-mono">
                         {lang === 'ar' ? 'نشط جداً' : 'Active'}
                       </span>
                     ) : (
-                      <span className="text-[10px] bg-orange-500/10 text-orange-400 font-bold px-2 py-0.5 rounded-full font-mono">
+                      <span className="text-[9px] sm:text-[10px] bg-orange-500/10 text-orange-700 dark:text-orange-400 font-bold px-1.5 sm:px-2 py-0.5 rounded-full font-mono">
                         +70
                       </span>
                     )}
                   </div>
                   <div>
-                    <span className="text-2xl font-black text-orange-400 font-mono block flex items-center gap-1.5">
+                    <span className="text-lg sm:text-2xl font-black text-orange-600 dark:text-orange-400 font-mono flex items-center gap-1 sm:gap-1.5 tabular-nums">
                       {trendingTokens.filter(tok => tok.metrics.score >= 70).length}
-                      <span className="text-xs font-semibold text-zinc-500 font-sans">/ {trendingTokens.length}</span>
+                      <span className="text-[10px] sm:text-xs font-semibold text-slate-500 dark:text-zinc-500 font-sans">/ {trendingTokens.length}</span>
                     </span>
-                    <span className="text-[11px] font-bold block mt-1 text-white">
+                    <span className="text-[10px] sm:text-[11px] font-bold block mt-0.5 sm:mt-1 text-slate-900 dark:text-white">
                       {lang === 'ar' ? 'معدل متوسط (+70)' : lang === 'fr' ? 'Scores Moyens (+70)' : 'Moderate Ratings (+70)'}
                     </span>
-                    <span className="text-[9px] text-zinc-400 block mt-0.5 font-mono">
+                    <span className="text-[8px] sm:text-[9px] text-slate-500 dark:text-zinc-400 block mt-0.5 font-mono truncate">
                       {lang === 'ar' ? 'حركة صعودية واعدة للعملة' : lang === 'fr' ? 'Indicateurs très prometteurs' : 'Promising positive metrics'}
                     </span>
                   </div>
@@ -1433,35 +2727,35 @@ export default function App() {
                     setActiveScoreFilter('60');
                     showToast(lang === 'ar' ? "تمت تصفية العملات ذات المعدل +60 بنجاح!" : lang === 'fr' ? "Filtre immédiat des scores +60 !" : "Filtered standard +60 signals instantly!");
                   }}
-                  className={`border rounded-2xl p-4 cursor-pointer transition-all duration-300 relative overflow-hidden flex flex-col justify-between ${
+                  className={`border rounded-xl sm:rounded-2xl p-2.5 sm:p-4 cursor-pointer transition-all duration-300 relative overflow-hidden flex flex-col justify-between ${
                     activeScoreFilter === '60' 
-                    ? 'bg-[#0D1C1E] border-cyan-500 shadow-[0_0_20px_rgba(6,182,212,0.25)] text-white' 
-                    : 'bg-[#08090E] border-[#141824] text-zinc-400 hover:border-cyan-500/40 hover:text-zinc-200'
+                    ? 'bg-cyan-50 dark:bg-[#0D1C1E] border-cyan-500 shadow-[0_0_20px_rgba(6,182,212,0.18)] text-slate-900 dark:text-white' 
+                    : 'bg-white dark:bg-[#08090E] border-slate-200 dark:border-[#141824] text-slate-600 dark:text-zinc-400 hover:border-cyan-500/40 hover:text-slate-900 dark:hover:text-zinc-200'
                   }`}
                 >
-                  <div className="flex justify-between items-start mb-2">
-                    <div className="p-2 rounded-xl bg-cyan-500/10">
-                      <Activity className={`w-5 h-5 ${activeScoreFilter === '60' ? 'text-cyan-400' : 'text-cyan-500'}`} />
+                  <div className="flex justify-between items-start mb-1.5 sm:mb-2">
+                    <div className="p-1.5 sm:p-2 rounded-lg sm:rounded-xl bg-cyan-500/10">
+                      <Activity className={`w-3.5 h-3.5 sm:w-5 sm:h-5 ${activeScoreFilter === '60' ? 'text-cyan-600 dark:text-cyan-400' : 'text-cyan-600 dark:text-cyan-500'}`} />
                     </div>
                     {activeScoreFilter === '60' ? (
-                      <span className="text-[10px] bg-cyan-500 text-black font-extrabold px-2 py-0.5 rounded-full uppercase tracking-widest animate-pulse font-mono">
+                      <span className="text-[9px] sm:text-[10px] bg-cyan-500 text-black font-extrabold px-1.5 sm:px-2 py-0.5 rounded-full uppercase tracking-wider animate-pulse font-mono">
                         {lang === 'ar' ? 'مراقب' : 'Watching'}
                       </span>
                     ) : (
-                      <span className="text-[10px] bg-cyan-500/10 text-cyan-400 font-bold px-2 py-0.5 rounded-full font-mono">
+                      <span className="text-[9px] sm:text-[10px] bg-cyan-500/10 text-cyan-700 dark:text-cyan-400 font-bold px-1.5 sm:px-2 py-0.5 rounded-full font-mono">
                         +60
                       </span>
                     )}
                   </div>
                   <div>
-                    <span className="text-2xl font-black text-cyan-400 font-mono block flex items-center gap-1.5">
+                    <span className="text-lg sm:text-2xl font-black text-cyan-600 dark:text-cyan-400 font-mono flex items-center gap-1 sm:gap-1.5 tabular-nums">
                       {trendingTokens.filter(tok => tok.metrics.score >= 60).length}
-                      <span className="text-xs font-semibold text-zinc-500 font-sans">/ {trendingTokens.length}</span>
+                      <span className="text-[10px] sm:text-xs font-semibold text-slate-500 dark:text-zinc-500 font-sans">/ {trendingTokens.length}</span>
                     </span>
-                    <span className="text-[11px] font-bold block mt-1 text-white">
+                    <span className="text-[10px] sm:text-[11px] font-bold block mt-0.5 sm:mt-1 text-slate-900 dark:text-white">
                       {lang === 'ar' ? 'معدل عادي (+60)' : lang === 'fr' ? 'Scores Standard (+60)' : 'Standard Ratings (+60)'}
                     </span>
-                    <span className="text-[9px] text-zinc-400 block mt-0.5 font-mono">
+                    <span className="text-[8px] sm:text-[9px] text-slate-500 dark:text-zinc-400 block mt-0.5 font-mono truncate">
                       {lang === 'ar' ? 'عملات ذات حركة مستقرة' : lang === 'fr' ? 'Activité de trading stable' : 'Stable trading indicators'}
                     </span>
                   </div>
@@ -1474,123 +2768,247 @@ export default function App() {
                     setActiveScoreFilter('all');
                     showToast(lang === 'ar' ? "عرض جميع الإشارات فورا!" : lang === 'fr' ? "Affichage de tous les signaux !" : "Showing all scanner signals instantly!");
                   }}
-                  className={`border rounded-2xl p-4 cursor-pointer transition-all duration-300 relative overflow-hidden flex flex-col justify-between ${
+                  className={`col-span-2 sm:col-span-1 border rounded-xl sm:rounded-2xl p-2.5 sm:p-4 cursor-pointer transition-all duration-300 relative overflow-hidden flex flex-col justify-between ${
                     activeScoreFilter === 'all' 
-                    ? 'bg-[#0E1524] border-emerald-500 shadow-[0_0_15px_rgba(16,185,129,0.15)] text-white' 
-                    : 'bg-[#08090E] border-[#141824] text-zinc-400 hover:border-[#1C2030] hover:text-zinc-200'
+                    ? 'bg-emerald-50/70 dark:bg-[#0E1524] border-emerald-500 shadow-[0_0_15px_rgba(16,185,129,0.15)] text-slate-900 dark:text-white' 
+                    : 'bg-white dark:bg-[#08090E] border-slate-200 dark:border-[#141824] text-slate-600 dark:text-zinc-400 hover:border-slate-300 dark:hover:border-[#1C2030] hover:text-slate-900 dark:hover:text-zinc-200'
                   }`}
                 >
-                  <div className="flex justify-between items-start mb-2">
-                    <div className="p-2 rounded-xl bg-zinc-800/40">
-                      <LayoutGrid className={`w-5 h-5 ${activeScoreFilter === 'all' ? 'text-emerald-400' : 'text-zinc-500'}`} />
+                  <div className="flex justify-between items-start mb-1.5 sm:mb-2">
+                    <div className="p-1.5 sm:p-2 rounded-lg sm:rounded-xl bg-slate-100 dark:bg-zinc-800/40">
+                      <LayoutGrid className={`w-3.5 h-3.5 sm:w-5 sm:h-5 ${activeScoreFilter === 'all' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-zinc-500'}`} />
                     </div>
                     {activeScoreFilter === 'all' && (
-                      <span className="text-[10px] bg-emerald-500/20 text-emerald-400 font-bold px-2 py-0.5 rounded-full uppercase tracking-widest animate-pulse font-mono">
+                      <span className="text-[9px] sm:text-[10px] bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 font-bold px-1.5 sm:px-2 py-0.5 rounded-full uppercase tracking-wider animate-pulse font-mono">
                         {lang === 'ar' ? 'نشط' : 'Active'}
                       </span>
                     )}
                   </div>
                   <div>
-                    <span className="text-2xl font-black text-white font-mono block">
+                    <span className="text-lg sm:text-2xl font-black text-slate-900 dark:text-white font-mono block tabular-nums">
                       {trendingTokens.length}
                     </span>
-                    <span className="text-[11px] font-bold block mt-1 text-white">
+                    <span className="text-[10px] sm:text-[11px] font-bold block mt-0.5 sm:mt-1 text-slate-900 dark:text-white">
                       {lang === 'ar' ? 'إجمالي الإشارات' : lang === 'fr' ? 'Signaux Globaux' : 'Total Live Signals'}
                     </span>
-                    <span className="text-[9px] text-zinc-500 block mt-0.5 font-mono">
+                    <span className="text-[8px] sm:text-[9px] text-slate-500 dark:text-zinc-500 block mt-0.5 font-mono truncate">
                       {lang === 'ar' ? 'جميع الفرص على الشبكات المختلفة' : lang === 'fr' ? 'Toutes les opportunités actives' : 'All active live multichain opportunities'}
                     </span>
                   </div>
                 </div>
               </div>
 
-              {/* Filtering Controls Bar - Styled exactly like the screenshot */}
-              <div className="bg-[#08090E] border border-[#141824] rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-3 font-mono text-xs text-zinc-400">
-                
-                {/* Horizontal Quick Selectors */}
-                <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
-                  <button 
-                    onClick={() => setActiveChainFilter('all')}
-                    className={`px-3 py-1.5 rounded-lg border text-center transition ${activeChainFilter === 'all' ? 'bg-white text-black font-extrabold border-white' : 'bg-[#0C0E14]/60 border-[#1C2030] hover:text-white'}`}
-                  >
-                    All
-                  </button>
-                  <button 
-                    onClick={() => setActiveChainFilter('new')}
-                    className={`px-3 py-1.5 rounded-lg border text-center transition ${activeChainFilter === 'new' ? 'bg-zinc-800 text-white font-extrabold border-zinc-700' : 'bg-[#0C0E14]/60 border-[#1C2030] hover:text-white'}`}
-                  >
-                    ✦ New
-                  </button>
-                  <button 
-                    onClick={() => setActiveChainFilter('solana')}
-                    className={`px-3 py-1.5 rounded-lg border text-center transition ${activeChainFilter === 'solana' ? 'bg-zinc-800 text-white font-extrabold border-zinc-700' : 'bg-[#0C0E14]/60 border-[#1C2030] hover:text-white'}`}
-                  >
-                    Solana
-                  </button>
-                  <button 
-                    onClick={() => setActiveChainFilter('bsc')}
-                    className={`px-3 py-1.5 rounded-lg border text-center transition ${activeChainFilter === 'bsc' ? 'bg-zinc-800 text-white font-extrabold border-zinc-700' : 'bg-[#0C0E14]/60 border-[#1C2030] hover:text-white'}`}
-                  >
-                    BSC
-                  </button>
-                  <button 
-                    onClick={() => setActiveChainFilter('base')}
-                    className={`px-3 py-1.5 rounded-lg border text-center transition ${activeChainFilter === 'base' ? 'bg-zinc-800 text-white font-extrabold border-zinc-700' : 'bg-[#0C0E14]/60 border-[#1C2030] hover:text-white'}`}
-                  >
-                    Base
-                  </button>
-                  <button 
-                    onClick={() => setActiveChainFilter('eth')}
-                    className={`px-3 py-1.5 rounded-lg border text-center transition ${activeChainFilter === 'eth' ? 'bg-zinc-800 text-white font-extrabold border-zinc-700' : 'bg-[#0C0E14]/60 border-[#1C2030] hover:text-white'}`}
-                  >
-                    ETH
-                  </button>
+              {/* Filtering & Unified Exchange/DEX Search Controls Bar */}
+              <div className="bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#141824] rounded-xl p-2 sm:p-2.5 space-y-2 sm:space-y-2.5 font-mono text-[10px] sm:text-xs text-slate-600 dark:text-zinc-400">
+                <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+                  {/* Horizontal Quick Selectors */}
+                  <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto scrollbar-none w-full lg:w-auto">
+                    <button 
+                      onClick={() => { setActiveChainFilter('all'); setActiveExchangeFilter('all'); }}
+                      className={`px-2 py-1 sm:px-3 sm:py-1.5 rounded-md sm:rounded-lg border text-center transition shrink-0 ${activeChainFilter === 'all' ? 'bg-slate-900 text-white dark:bg-white dark:text-black font-extrabold border-slate-900 dark:border-white' : 'bg-slate-50 dark:bg-[#0C0E14]/60 border-slate-200 dark:border-[#1C2030] hover:text-slate-900 dark:hover:text-white'}`}
+                    >
+                      {lang === 'ar' ? 'الكل' : 'All'}
+                    </button>
+                    <button 
+                      onClick={() => setActiveChainFilter('cex')}
+                      className={`px-2 py-1 sm:px-3 sm:py-1.5 rounded-md sm:rounded-lg border text-center transition shrink-0 flex items-center gap-1 sm:gap-1.5 ${activeChainFilter === 'cex' ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 font-extrabold border-amber-500/50' : 'bg-slate-50 dark:bg-[#0C0E14]/60 border-slate-200 dark:border-[#1C2030] hover:text-slate-900 dark:hover:text-white'}`}
+                    >
+                      <Landmark className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-600 dark:text-amber-400" />
+                      {lang === 'ar' ? 'المنصات (Binance...)' : lang === 'fr' ? 'Bourses (CEX)' : 'Exchanges (CEX)'}
+                    </button>
+                    <button 
+                      onClick={() => setActiveChainFilter('new')}
+                      className={`px-2 py-1 sm:px-3 sm:py-1.5 rounded-md sm:rounded-lg border text-center transition shrink-0 ${activeChainFilter === 'new' ? 'bg-slate-900 text-white border-slate-900 dark:bg-zinc-800 dark:text-white font-extrabold dark:border-zinc-700' : 'bg-slate-50 dark:bg-[#0C0E14]/60 border-slate-200 dark:border-[#1C2030] hover:text-slate-900 dark:hover:text-white'}`}
+                    >
+                      ✦ {lang === 'ar' ? 'جديد' : 'New'}
+                    </button>
+                    <button 
+                      onClick={() => setActiveChainFilter('solana')}
+                      className={`px-2 py-1 sm:px-3 sm:py-1.5 rounded-md sm:rounded-lg border text-center transition shrink-0 ${activeChainFilter === 'solana' ? 'bg-slate-900 text-white border-slate-900 dark:bg-zinc-800 dark:text-white font-extrabold dark:border-zinc-700' : 'bg-slate-50 dark:bg-[#0C0E14]/60 border-slate-200 dark:border-[#1C2030] hover:text-slate-900 dark:hover:text-white'}`}
+                    >
+                      Solana
+                    </button>
+                    <button 
+                      onClick={() => setActiveChainFilter('bsc')}
+                      className={`px-2 py-1 sm:px-3 sm:py-1.5 rounded-md sm:rounded-lg border text-center transition shrink-0 ${activeChainFilter === 'bsc' ? 'bg-slate-900 text-white border-slate-900 dark:bg-zinc-800 dark:text-white font-extrabold dark:border-zinc-700' : 'bg-slate-50 dark:bg-[#0C0E14]/60 border-slate-200 dark:border-[#1C2030] hover:text-slate-900 dark:hover:text-white'}`}
+                    >
+                      BSC
+                    </button>
+                    <button 
+                      onClick={() => setActiveChainFilter('base')}
+                      className={`px-2 py-1 sm:px-3 sm:py-1.5 rounded-md sm:rounded-lg border text-center transition shrink-0 ${activeChainFilter === 'base' ? 'bg-slate-900 text-white border-slate-900 dark:bg-zinc-800 dark:text-white font-extrabold dark:border-zinc-700' : 'bg-slate-50 dark:bg-[#0C0E14]/60 border-slate-200 dark:border-[#1C2030] hover:text-slate-900 dark:hover:text-white'}`}
+                    >
+                      Base
+                    </button>
+                    <button 
+                      onClick={() => setActiveChainFilter('eth')}
+                      className={`px-2 py-1 sm:px-3 sm:py-1.5 rounded-md sm:rounded-lg border text-center transition shrink-0 ${activeChainFilter === 'eth' ? 'bg-slate-900 text-white border-slate-900 dark:bg-zinc-800 dark:text-white font-extrabold dark:border-zinc-700' : 'bg-slate-50 dark:bg-[#0C0E14]/60 border-slate-200 dark:border-[#1C2030] hover:text-slate-900 dark:hover:text-white'}`}
+                    >
+                      ETH
+                    </button>
 
-                  <div className="h-5 w-[1px] bg-[#1C2030] mx-1"></div>
+                    <div className="h-4 sm:h-5 w-[1px] bg-slate-200 dark:bg-[#1C2030] mx-0.5 sm:mx-1 shrink-0"></div>
 
-                  {/* Score thresholds filter buttons */}
-                  <button 
-                    onClick={() => setActiveScoreFilter('all')}
-                    className={`px-3 py-1.5 rounded-lg border transition ${activeScoreFilter === 'all' ? 'bg-[#121622] text-emerald-400 font-extrabold border-emerald-500/20' : 'bg-[#0C0E14]/60 border-[#1C2030] hover:text-white'}`}
-                  >
-                    All Scores
-                  </button>
-                  <button 
-                    onClick={() => setActiveScoreFilter('60')}
-                    className={`px-3 py-1.5 rounded-lg border transition ${activeScoreFilter === '60' ? 'bg-[#121622] text-emerald-400 font-extrabold border-emerald-500/20' : 'bg-[#0C0E14]/60 border-[#1C2030] hover:text-white'}`}
-                  >
-                    60+
-                  </button>
-                  <button 
-                    onClick={() => setActiveScoreFilter('70')}
-                    className={`px-3 py-1.5 rounded-lg border transition ${activeScoreFilter === '70' ? 'bg-[#121622] text-emerald-400 font-extrabold border-emerald-500/20' : 'bg-[#0C0E14]/60 border-[#1C2030] hover:text-white'}`}
-                  >
-                    70+
-                  </button>
-                  <button 
-                    onClick={() => setActiveScoreFilter('80')}
-                    className={`px-3 py-1.5 rounded-lg border transition ${activeScoreFilter === '80' ? 'bg-[#121622] text-emerald-400 font-extrabold border-emerald-500/20' : 'bg-[#0C0E14]/60 border-[#1C2030] hover:text-white'}`}
-                  >
-                    80+
-                  </button>
-                  <button 
-                    onClick={() => setActiveScoreFilter('90')}
-                    className={`px-3 py-1.5 rounded-lg border transition ${activeScoreFilter === '90' ? 'bg-[#121622] text-amber-400 font-extrabold border-amber-500/20' : 'bg-[#0C0E14]/60 border-[#1C2030] hover:text-white'}`}
-                  >
-                    90+
-                  </button>
+                    {/* Score thresholds filter buttons */}
+                    <button 
+                      onClick={() => setActiveScoreFilter('all')}
+                      className={`px-2 py-1 sm:px-3 sm:py-1.5 rounded-md sm:rounded-lg border transition shrink-0 ${activeScoreFilter === 'all' ? 'bg-emerald-50 dark:bg-[#121622] text-emerald-700 dark:text-emerald-400 font-extrabold border-emerald-500/30 dark:border-emerald-500/20' : 'bg-slate-50 dark:bg-[#0C0E14]/60 border-slate-200 dark:border-[#1C2030] hover:text-slate-900 dark:hover:text-white'}`}
+                    >
+                      All Scores
+                    </button>
+                    <button 
+                      onClick={() => setActiveScoreFilter('60')}
+                      className={`px-2 py-1 sm:px-3 sm:py-1.5 rounded-md sm:rounded-lg border transition shrink-0 ${activeScoreFilter === '60' ? 'bg-emerald-50 dark:bg-[#121622] text-emerald-700 dark:text-emerald-400 font-extrabold border-emerald-500/30 dark:border-emerald-500/20' : 'bg-slate-50 dark:bg-[#0C0E14]/60 border-slate-200 dark:border-[#1C2030] hover:text-slate-900 dark:hover:text-white'}`}
+                    >
+                      60+
+                    </button>
+                    <button 
+                      onClick={() => setActiveScoreFilter('70')}
+                      className={`px-2 py-1 sm:px-3 sm:py-1.5 rounded-md sm:rounded-lg border transition shrink-0 ${activeScoreFilter === '70' ? 'bg-emerald-50 dark:bg-[#121622] text-emerald-700 dark:text-emerald-400 font-extrabold border-emerald-500/30 dark:border-emerald-500/20' : 'bg-slate-50 dark:bg-[#0C0E14]/60 border-slate-200 dark:border-[#1C2030] hover:text-slate-900 dark:hover:text-white'}`}
+                    >
+                      70+
+                    </button>
+                    <button 
+                      onClick={() => setActiveScoreFilter('80')}
+                      className={`px-2 py-1 sm:px-3 sm:py-1.5 rounded-md sm:rounded-lg border transition shrink-0 ${activeScoreFilter === '80' ? 'bg-emerald-50 dark:bg-[#121622] text-emerald-700 dark:text-emerald-400 font-extrabold border-emerald-500/30 dark:border-emerald-500/20' : 'bg-slate-50 dark:bg-[#0C0E14]/60 border-slate-200 dark:border-[#1C2030] hover:text-slate-900 dark:hover:text-white'}`}
+                    >
+                      80+
+                    </button>
+                    <button 
+                      onClick={() => setActiveScoreFilter('90')}
+                      className={`px-2 py-1 sm:px-3 sm:py-1.5 rounded-md sm:rounded-lg border transition shrink-0 flex items-center gap-1 ${activeScoreFilter === '90' ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 font-extrabold border-amber-500/50' : 'bg-slate-50 dark:bg-[#0C0E14]/60 border-slate-200 dark:border-[#1C2030] hover:text-slate-900 dark:hover:text-white'}`}
+                    >
+                      <span>90+</span>
+                      {trendingTokens.filter(t => t.metrics.score >= 90).length > 0 && (
+                        <span className="text-[8.5px] sm:text-[9px] px-1 rounded bg-amber-500 text-black font-black">
+                          {trendingTokens.filter(t => t.metrics.score >= 90).length}
+                        </span>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Inline Unified Search Box (CEX & DEX) */}
+                  <div className="flex items-center gap-1.5 sm:gap-2 flex-1 sm:flex-initial min-w-0 w-full sm:w-auto relative">
+                    <div className="relative flex-1 min-w-0 sm:w-64">
+                      <input
+                        type="text"
+                        value={scanQuery}
+                        onFocus={() => setShowMainSearchDropdown(true)}
+                        onBlur={() => setTimeout(() => setShowMainSearchDropdown(false), 180)}
+                        onChange={(e) => {
+                          setScanQuery(e.target.value);
+                          setShowMainSearchDropdown(true);
+                        }}
+                        onKeyDown={(e) => e.key === 'Enter' && handleScan(scanQuery)}
+                        placeholder={lang === 'ar' ? 'ابحث عن عملة (Binance, ADA...)' : 'Find coin (Binance, OKX, DEX...)'}
+                        className="w-full bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] focus:border-emerald-500/60 rounded-lg py-1 sm:py-1.5 pl-7 sm:pl-8 pr-6 sm:pr-7 text-slate-900 dark:text-white text-[11px] sm:text-xs focus:outline-none transition placeholder:text-slate-400 dark:placeholder:text-zinc-600"
+                      />
+                      <Search className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-400 dark:text-zinc-500 absolute left-2 sm:left-2.5 top-2" />
+                      {scanQuery && (
+                        <button
+                          type="button"
+                          onClick={() => { setScanQuery(''); setUnifiedSearchResults([]); }}
+                          className="text-slate-400 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-white absolute right-2 top-2"
+                        >
+                          <X className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                        </button>
+                      )}
+
+                      {showMainSearchDropdown && scanQuery.trim().length > 0 && (
+                        <div className="absolute left-0 right-0 top-8 sm:top-9 bg-white dark:bg-[#0B0D14] border border-slate-200 dark:border-[#242B40] rounded-xl shadow-2xl z-40 max-h-72 sm:max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-[#141824]">
+                          <div className="px-2.5 py-1.5 sm:px-3 sm:py-2 text-[9px] text-slate-500 dark:text-zinc-500 flex items-center justify-between bg-slate-50 dark:bg-[#08090E]">
+                            <span>{lang === 'ar' ? `نتائج البحث (${unifiedSearchResults.length})` : `FOUND (${unifiedSearchResults.length})`}</span>
+                            {isSearchingUnified && <RefreshCw className="w-3 h-3 animate-spin text-emerald-500 dark:text-emerald-400" />}
+                          </div>
+                          {unifiedSearchResults.length === 0 ? (
+                            <div className="px-3 py-3 sm:py-4 text-center text-[10px] text-slate-500 dark:text-zinc-500">
+                              {isSearchingUnified
+                                ? (lang === 'ar' ? 'جارٍ البحث...' : 'Searching...')
+                                : (lang === 'ar' ? 'اضغط Enter للفحص العميق' : 'Press Enter for deep scan')}
+                            </div>
+                          ) : (
+                            unifiedSearchResults.slice(0, 12).map((item) => {
+                              const p = parseFloat(item.pair.priceUsd || '0');
+                              const isCex = item.pair.listingType === 'CEX' || item.pair.chainId === 'cex';
+                              return (
+                                <button
+                                  key={`main-${item.pair.pairAddress}`}
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    selectTokenFromSearch(item);
+                                  }}
+                                  className="w-full px-2.5 py-1.5 sm:px-3 sm:py-2 hover:bg-slate-50 dark:hover:bg-[#121622] transition flex items-center justify-between gap-2 text-start"
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <TokenAvatar
+                                      symbol={item.pair.baseToken.symbol}
+                                      imageUrl={item.pair.info?.imageUrl}
+                                      size="sm"
+                                    />
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="font-bold text-slate-900 dark:text-white text-[11px] sm:text-xs">${item.pair.baseToken.symbol}</span>
+                                        <span className={`text-[8px] font-bold px-1 py-0.5 rounded ${
+                                          isCex
+                                            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30'
+                                            : 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30 uppercase'
+                                        }`}>
+                                          {isCex ? (item.pair.listedExchanges?.join(' · ') || 'CEX') : item.pair.chainId}
+                                        </span>
+                                      </div>
+                                      <span className="text-[9px] text-slate-500 dark:text-zinc-500 block truncate">{item.pair.baseToken.name}</span>
+                                    </div>
+                                  </div>
+                                  <div className="text-right shrink-0 tabular-nums">
+                                    <div className="text-[10.5px] sm:text-[11px] font-bold text-slate-900 dark:text-white">
+                                      ${p < 0.01 ? p.toFixed(6) : p.toLocaleString(undefined, { maximumFractionDigits: 4 })}
+                                    </div>
+                                    <div className={`text-[9px] font-bold ${(item.pair.priceChange?.h24 || 0) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+                                      {(item.pair.priceChange?.h24 || 0) >= 0 ? '+' : ''}{(item.pair.priceChange?.h24 || 0).toFixed(2)}%
+                                    </div>
+                                  </div>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    <button onClick={() => { setActiveScoreFilter('80'); showToast(lang === 'ar' ? 'تمت تصفية الأعلى تقييماً!' : "Filtered high scoring assets!"); }} className="px-2 py-1 sm:px-3 sm:py-1.5 bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] hover:text-slate-900 dark:hover:text-white rounded-lg flex items-center gap-1 shrink-0 text-[10px] sm:text-xs">
+                      <Sparkles className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-emerald-600 dark:text-emerald-400" /> {lang === 'ar' ? 'الأعلى تقييماً' : 'Top Rated'}
+                    </button>
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-1.5">
-                  <select className="bg-[#0C0E14] border border-[#1C2030] hover:text-white text-zinc-300 rounded-lg px-2.5 py-1.5 cursor-pointer outline-none transition">
-                    <option>All Traders</option>
-                    <option>Elite Only</option>
-                  </select>
-                  <button onClick={() => { setActiveScoreFilter('80'); showToast("Filtered high scoring assets!"); }} className="px-3 py-1.5 bg-[#0C0E14] border border-[#1C2030] hover:text-white rounded-lg flex items-center gap-1">
-                    <Sparkles className="w-3 h-3 text-emerald-400" /> Top Rated
-                  </button>
-                </div>
-
+                {/* Exchange Sub-Filters when Exchanges (CEX) tab is active */}
+                {activeChainFilter === 'cex' && (
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 pt-2 border-t border-slate-200 dark:border-[#141824]">
+                    <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
+                      <span className="text-[9.5px] sm:text-[10px] text-slate-500 dark:text-zinc-500 mr-1">
+                        {lang === 'ar' ? 'تصفية المنصة:' : 'Exchange:'}
+                      </span>
+                      {(['all', 'Binance', 'OKX', 'Bybit', 'KuCoin'] as const).map((ex) => (
+                        <button
+                          key={ex}
+                          onClick={() => setActiveExchangeFilter(ex)}
+                          className={`px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md border text-[9.5px] sm:text-[10px] font-bold transition ${
+                            activeExchangeFilter === ex
+                              ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/50'
+                              : 'bg-slate-50 dark:bg-[#0C0E14] text-slate-600 dark:text-zinc-400 border-slate-200 dark:border-[#1C2030] hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {ex === 'all' ? (lang === 'ar' ? 'جميع المنصات' : 'All CEX') : ex}
+                        </button>
+                      ))}
+                    </div>
+                    <span className="text-[9.5px] sm:text-[10px] text-slate-500 dark:text-zinc-500">
+                      {lang === 'ar'
+                        ? `مفهرس ${cexCatalogSize || '800+'} عملة مدرجة — استخدم البحث للعثور على أي عملة فوراً`
+                        : `${cexCatalogSize || '800+'} exchange coins indexed — type in search to locate any coin`}
+                    </span>
+                  </div>
+                )}
               </div>
 
 
@@ -1601,155 +3019,87 @@ export default function App() {
                     initial={{ opacity: 0, height: 0 }}
                     animate={{ opacity: 1, height: 'auto' }}
                     exit={{ opacity: 0, height: 0 }}
-                    className="bg-[#0C0E14] border border-[#1C2030] rounded-xl p-4 font-mono text-xs text-emerald-400"
+                    className="bg-white dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] rounded-xl p-3 sm:p-4 font-mono text-[10.5px] sm:text-xs text-emerald-700 dark:text-emerald-400"
                   >
-                    <div className="flex items-center gap-2 mb-2 text-zinc-500 border-b border-[#141824] pb-2">
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <div className="flex items-center gap-2 mb-2 text-slate-500 dark:text-zinc-500 border-b border-slate-200 dark:border-[#141824] pb-2">
+                      <RefreshCw className="w-3 h-3 sm:w-3.5 sm:h-3.5 animate-spin" />
                       <span>DEFI QUANT INGRESS LOGS</span>
                     </div>
                     <div className="space-y-1">
                       {scanLogs.map((log, idx) => (
                         <div key={idx}>&gt; {log}</div>
                       ))}
-                      <span className="inline-block w-2.5 h-4 bg-emerald-500 animate-pulse"></span>
+                      <span className="inline-block w-2 h-3.5 sm:w-2.5 sm:h-4 bg-emerald-500 animate-pulse"></span>
                     </div>
                   </motion.div>
                 )}
               </AnimatePresence>
 
               {/* THE WIDE LIVE SIGNALS TABLE */}
-              <div className="bg-[#08090E] border border-[#141824] rounded-2xl overflow-hidden shadow-xl animate-fade-in">
+              <div className="bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#141824] rounded-xl sm:rounded-2xl overflow-hidden shadow-sm dark:shadow-xl animate-fade-in">
                 <div className="overflow-x-auto">
-                  <table className="w-full text-start font-mono text-xs">
+                  <table className="w-full text-start font-mono text-[10.5px] sm:text-xs">
                     <thead>
-                      <tr className="border-b border-[#141824] text-zinc-500 uppercase tracking-wider text-[10px]">
-                        <th className="py-4 px-4 font-semibold">Token</th>
-                        <th className="py-4 px-3 font-semibold text-right">Price</th>
-                        <th className="py-4 px-3 font-semibold text-right">1H</th>
-                        <th className="py-4 px-3 font-semibold text-right">24H</th>
-                        <th className="py-4 px-3 font-semibold text-right">Mkt Cap</th>
-                        <th className="py-4 px-3 font-semibold text-right">Volume</th>
-                        <th className="py-4 px-3 font-semibold text-center">Risk</th>
-                        <th className="py-4 px-4 font-semibold text-right">Score</th>
+                      <tr className="border-b border-slate-200 dark:border-[#141824] text-slate-500 dark:text-zinc-500 uppercase tracking-wider text-[9px] sm:text-[10px] bg-slate-50/70 dark:bg-transparent">
+                        <th className="py-2.5 px-2.5 sm:py-4 sm:px-4 font-semibold">Token</th>
+                        <th className="py-2.5 px-1.5 sm:py-4 sm:px-3 font-semibold text-right">Price</th>
+                        <th className="py-2.5 px-1.5 sm:py-4 sm:px-3 font-semibold text-right">1H</th>
+                        <th className="py-2.5 px-1.5 sm:py-4 sm:px-3 font-semibold text-right">24H</th>
+                        <th className="py-2.5 px-1.5 sm:py-4 sm:px-3 font-semibold text-right">Mkt Cap</th>
+                        <th className="py-2.5 px-1.5 sm:py-4 sm:px-3 font-semibold text-right">Volume</th>
+                        <th className="py-2.5 px-1.5 sm:py-4 sm:px-3 font-semibold text-center">Risk</th>
+                        <th className="py-2.5 px-2.5 sm:py-4 sm:px-4 font-semibold text-right">Score</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#141824]">
+                    <tbody className="divide-y divide-slate-200 dark:divide-[#141824]">
                       
-                      {/* PERSISTENT ROW 1: Unlocked Premium Row 1 */}
-                      <tr 
-                        onClick={() => {
-                          setActiveToken(wifToken);
-                          setIsDrawerOpen(true);
-                          showToast(lang === 'ar' ? "تم عرض تفاصيل WIF بنجاح 🎉" : "Loaded dogwifhat details successfully! 🎉");
-                        }}
-                        className="hover:bg-[#12100E]/20 bg-[#0E0E14]/30 border-b border-[#1C2030]/40 transition cursor-pointer text-zinc-400 group"
-                      >
-                        <td className="py-4 px-4 flex items-center gap-3">
-                          <WifIcon />
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-white font-extrabold text-sm">WIF</span>
-                              <span className="text-[8px] font-extrabold bg-emerald-500 text-black px-1 rounded flex items-center gap-0.5">
-                                <Sparkles className="w-1.5 h-1.5" /> PRO UNLOCKED
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-1 text-[10px] text-zinc-500 mt-1">
-                              <span>SOL</span>
-                              <div className="flex gap-0.5 ml-1">
-                                <span className="w-1.5 h-1.5 rounded-sm bg-purple-500/80"></span>
-                                <span className="w-1.5 h-1.5 rounded-sm bg-purple-500/80"></span>
-                                <span className="w-1.5 h-1.5 rounded-sm bg-purple-500/80"></span>
-                                <span className="w-1.5 h-1.5 rounded-sm bg-purple-500/80"></span>
-                                <span className="w-1.5 h-1.5 rounded-sm bg-purple-500/80"></span>
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="py-4 px-3 text-right font-mono font-bold text-white">$2.45</td>
-                        <td className="py-4 px-3 text-right font-extrabold text-emerald-400">↗ 18.0%</td>
-                        <td className="py-4 px-3 text-right font-extrabold text-emerald-400">188.0%</td>
-                        <td className="py-4 px-3 text-right font-mono font-bold text-zinc-300">$2.45B</td>
-                        <td className="py-4 px-3 text-right font-mono font-bold text-zinc-300">$221K</td>
-                        <td className="py-4 px-3 text-center">
-                          <RiskBadge risk="SAFE" />
-                        </td>
-                        <td className="py-4 px-4 text-right">
-                          <div className="inline-flex items-center gap-1">
-                            <span className="px-2 py-0.5 rounded text-xs font-extrabold bg-emerald-400/10 text-emerald-400 border border-emerald-500/30">
-                              74
-                            </span>
-                            <Sparkles className="w-3 h-3 text-emerald-400/80" />
-                          </div>
-                        </td>
-                      </tr>
-
-                      {/* PERSISTENT ROW 2: Unlocked Premium Row 2 */}
-                      <tr 
-                        onClick={() => {
-                          setActiveToken(bonkToken);
-                          setIsDrawerOpen(true);
-                          showToast(lang === 'ar' ? "تم عرض تفاصيل BONK بنجاح 🎉" : "Loaded Bonk details successfully! 🎉");
-                        }}
-                        className="hover:bg-[#12100E]/20 bg-[#0E0E14]/30 border-b border-[#1C2030]/40 transition cursor-pointer text-zinc-400 group"
-                      >
-                        <td className="py-4 px-4 flex items-center gap-3">
-                          <BonkIcon />
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-white font-extrabold text-sm">BONK</span>
-                              <span className="text-[8px] font-extrabold bg-emerald-500 text-black px-1 rounded flex items-center gap-0.5">
-                                <Sparkles className="w-1.5 h-1.5" /> PRO UNLOCKED
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-1 text-[10px] text-zinc-500 mt-1">
-                              <span>SOL</span>
-                              <div className="flex gap-0.5 ml-1">
-                                <span className="w-1.5 h-1.5 rounded-sm bg-purple-500/80"></span>
-                                <span className="w-1.5 h-1.5 rounded-sm bg-purple-500/80"></span>
-                                <span className="w-1.5 h-1.5 rounded-sm bg-purple-500/80"></span>
-                                <span className="w-1.5 h-1.5 rounded-sm bg-purple-500/80"></span>
-                                <span className="w-1.5 h-1.5 rounded-sm bg-purple-500/80"></span>
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="py-4 px-3 text-right font-mono font-bold text-white">$0.000028</td>
-                        <td className="py-4 px-3 text-right font-extrabold text-emerald-400">↗ 12.0%</td>
-                        <td className="py-4 px-3 text-right font-extrabold text-emerald-400">122.0%</td>
-                        <td className="py-4 px-3 text-right font-mono font-bold text-zinc-300">$1.82B</td>
-                        <td className="py-4 px-3 text-right font-mono font-bold text-zinc-300">$310K</td>
-                        <td className="py-4 px-3 text-center">
-                          <RiskBadge risk="SAFE" />
-                        </td>
-                        <td className="py-4 px-4 text-right">
-                          <div className="inline-flex items-center gap-1">
-                            <span className="px-2 py-0.5 rounded text-xs font-extrabold bg-emerald-400/10 text-emerald-400 border border-emerald-500/30">
-                              72
-                            </span>
-                            <Sparkles className="w-3 h-3 text-emerald-400/80" />
-                          </div>
-                        </td>
-                      </tr>
-
-                      {/* Dynamic Unlocked Token rows */}
+                      {/* Dynamic Live Token rows */}
                       {filteredTokens.length === 0 ? (
                         <tr>
-                          <td colSpan={8} className="py-12 text-center text-zinc-500 font-mono">
-                            No signals matching filter. Expand your search vectors or filters.
+                          <td colSpan={8} className="py-8 sm:py-10 px-3 sm:px-4 text-center text-slate-500 dark:text-zinc-500 font-mono text-[11px] sm:text-xs">
+                            <div className="space-y-3">
+                              <p>
+                                {scanQuery.trim()
+                                  ? (lang === 'ar'
+                                      ? `لم يتم العثور على "${scanQuery}" في العرض الافتراضي — يمكنك اختيارها من نتائج البحث الفوري أو الضغط للفحص الشامل.`
+                                      : `No rows in current view for "${scanQuery}" — pick from live exchange search or run deep scan.`)
+                                  : 'No signals matching filter. Expand your search vectors or filters.'}
+                              </p>
+                              {scanQuery.trim() && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleScan(scanQuery)}
+                                  className="px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg bg-emerald-600 dark:bg-emerald-500 hover:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-black font-bold text-[11px] sm:text-xs transition"
+                                >
+                                  {lang === 'ar' ? `فحص والبحث عن "${scanQuery}"` : `Deep Scan "${scanQuery}"`}
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ) : (
-                        filteredTokens.map((tok, idx) => {
+                        filteredTokens.map((tok) => {
                           const isSaved = watchlist.some(item => item.pair.pairAddress === tok.pair.pairAddress);
-                          const h1Change = tok.pair.priceChange?.h1 ?? 15.4;
-                          const h24Change = tok.pair.priceChange?.h24 ?? 230.1;
+                          const h1Change = tok.pair.priceChange?.h1 ?? 0;
+                          const h24Change = tok.pair.priceChange?.h24 ?? 0;
                           const isGreen1h = h1Change >= 0;
                           const isGreen24h = h24Change >= 0;
-                          
-                          // Risk logic
-                          const tokenSymbol = tok.pair.baseToken.symbol.toUpperCase().trim();
-                          const isRiskSafe = tokenSymbol === 'ANIF' || tokenSymbol === 'NIGGABULL';
-                          
+                          const liqUsd = tok.pair.liquidity?.usd || 0;
+                          const isCex = tok.pair.listingType === 'CEX' || tok.pair.chainId === 'cex';
+                          const isRiskSafe = isCex ? true : (liqUsd >= 25000 && tok.metrics.score >= 55);
+                          const tickDir = tokenTickDir[tok.pair.pairAddress] || 'flat';
+                          const priceNum = parseFloat(tok.pair.priceUsd || '0');
+                          const fdvVal = tok.pair.fdv || 0;
+                          const volVal = tok.pair.volume?.h24 || 0;
+                          const formatCompact = (n: number, fallback: string) => {
+                            if (!n || n <= 0) return fallback;
+                            if (n >= 1e12) return `$${(n / 1e12).toFixed(2)}T`;
+                            if (n >= 1e9) return `$${(n / 1e9).toFixed(1)}B`;
+                            if (n >= 1e6) return `$${(n / 1e6).toFixed(1)}M`;
+                            if (n >= 1e3) return `$${(n / 1e3).toFixed(0)}K`;
+                            return `$${n.toFixed(0)}`;
+                          };
+
                           return (
                             <tr 
                               key={tok.pair.pairAddress}
@@ -1757,55 +3107,89 @@ export default function App() {
                                 setActiveToken(tok);
                                 setIsDrawerOpen(true);
                               }}
-                              className="border-b border-[#141824] hover:bg-[#0E111A] transition duration-150 cursor-pointer text-zinc-100"
+                              className={`border-b border-slate-200 dark:border-[#141824] hover:bg-slate-50 dark:hover:bg-[#0E111A] transition duration-200 cursor-pointer text-slate-900 dark:text-zinc-100 ${
+                                tickDir === 'up' ? 'bg-emerald-50/70 dark:bg-emerald-950/10' : tickDir === 'down' ? 'bg-red-50/70 dark:bg-red-950/10' : ''
+                              }`}
                             >
-                              <td className="py-4 px-4 flex items-center gap-3">
-                                {renderTokenIcon(tok.pair.baseToken.symbol) || (
-                                  <div className="w-8 h-8 rounded-lg bg-[#0C0E14] border border-[#1C2030] flex items-center justify-center font-bold text-xs text-emerald-400 overflow-hidden shrink-0 relative">
-                                    {tok.pair.info?.imageUrl ? (
-                                      <img src={tok.pair.info.imageUrl} alt={tok.pair.baseToken.symbol} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                                    ) : (
-                                      tok.pair.baseToken.symbol.slice(0, 2).toUpperCase()
+                              <td className="py-2.5 px-2.5 sm:py-4 sm:px-4 flex items-center gap-2 sm:gap-3">
+                                <TokenAvatar
+                                  symbol={tok.pair.baseToken.symbol}
+                                  imageUrl={tok.pair.info?.imageUrl}
+                                  size="md"
+                                />
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
+                                    <span className="font-extrabold text-slate-900 dark:text-white text-xs sm:text-sm tracking-tight">${tok.pair.baseToken.symbol}</span>
+                                    {isCex && (tok.pair.listedExchanges || [tok.pair.primaryExchange || 'Binance']).slice(0, 3).map((ex) => (
+                                      <span
+                                        key={ex}
+                                        className={`text-[7.5px] sm:text-[8px] font-extrabold px-1 sm:px-1.5 py-0.5 rounded border ${
+                                          ex === 'Binance'
+                                            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35'
+                                            : 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/25'
+                                        }`}
+                                      >
+                                        {ex.toUpperCase()}
+                                      </span>
+                                    ))}
+                                    {isCex && (tok.pair.listedExchanges?.length || 0) > 3 && (
+                                      <span className="text-[7.5px] sm:text-[8px] font-bold text-slate-500 dark:text-zinc-400">
+                                        +{(tok.pair.listedExchanges?.length || 0) - 3}
+                                      </span>
                                     )}
-                                  </div>
-                                )}
-                                <div>
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="font-extrabold text-white text-sm tracking-tight">${tok.pair.baseToken.symbol}</span>
-                                    <span className={`text-[8px] font-extrabold px-1.5 py-0.5 rounded ${
-                                      tok.metrics.score >= 75 ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/25' :
-                                      tok.metrics.score >= 45 ? 'bg-blue-500/15 text-blue-400 border border-blue-500/25' :
-                                      'bg-zinc-800 text-zinc-400 border border-zinc-700/50'
+                                    {tok.pair.isNewDiscovery && (
+                                      <span className="text-[7.5px] sm:text-[8px] font-extrabold px-1 sm:px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/35">
+                                        ✦ NEW
+                                      </span>
+                                    )}
+                                    <span className={`text-[7.5px] sm:text-[8px] font-extrabold px-1 sm:px-1.5 py-0.5 rounded ${
+                                      tok.metrics.score >= 90 ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40' :
+                                      tok.metrics.score >= 75 ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 dark:border-emerald-500/25' :
+                                      tok.metrics.score >= 45 ? 'bg-blue-500/15 text-blue-700 dark:text-blue-400 border border-blue-500/30 dark:border-blue-500/25' :
+                                      'bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400 border border-slate-200 dark:border-zinc-700/50'
                                     }`}>
-                                      {tok.metrics.score >= 75 ? 'STRONG' : tok.metrics.score >= 45 ? 'MODERATE' : 'WEAK'}
+                                      {tok.metrics.score >= 90 ? 'MOONSHOT' : tok.metrics.score >= 75 ? 'STRONG' : tok.metrics.score >= 45 ? 'MODERATE' : 'WEAK'}
                                     </span>
                                   </div>
-                                  <span className="text-[10px] text-zinc-500 block truncate max-w-[180px] mt-0.5">
-                                    {tok.pair.chainId.toUpperCase()} · {tok.pair.baseToken.name}
+                                  <span className="text-[9px] sm:text-[10px] text-slate-500 dark:text-zinc-500 block truncate max-w-[120px] sm:max-w-[210px] mt-0.5">
+                                    {isCex ? 'SPOT CEX' : tok.pair.chainId.toUpperCase()} · {tok.pair.baseToken.name}
                                   </span>
                                 </div>
                               </td>
                               
-                              <td className={`py-4 px-3 font-mono font-bold text-sm text-right ${isGreen24h ? 'text-emerald-400' : 'text-red-400'}`}>
-                                ${parseFloat(tok.pair.priceUsd || '0').toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 })}
+                              <td className={`py-2.5 px-1.5 sm:py-4 sm:px-3 font-mono font-bold text-[11px] sm:text-sm text-right transition-colors duration-300 tabular-nums ${
+                                tickDir === 'up'
+                                  ? 'text-emerald-600 dark:text-emerald-300'
+                                  : tickDir === 'down'
+                                  ? 'text-red-600 dark:text-red-300'
+                                  : isGreen24h
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : 'text-red-600 dark:text-red-400'
+                              }`}>
+                                <span className="inline-flex items-center justify-end gap-0.5 sm:gap-1">
+                                  {tickDir !== 'flat' && (
+                                    <span className="text-[8px] sm:text-[9px]">{tickDir === 'up' ? '▲' : '▼'}</span>
+                                  )}
+                                  ${priceNum < 0.01 ? priceNum.toFixed(6) : priceNum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })}
+                                </span>
                               </td>
 
-                              <td className={`py-4 px-3 font-mono text-xs text-right font-bold ${isGreen1h ? 'text-emerald-400' : 'text-red-400'}`}>
+                              <td className={`py-2.5 px-1.5 sm:py-4 sm:px-3 font-mono text-[10px] sm:text-xs text-right font-bold tabular-nums ${isGreen1h ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
                                 {isGreen1h ? '↗' : '↘'} {Math.abs(h1Change).toFixed(1)}%
                               </td>
 
-                              <td className={`py-4 px-3 font-mono text-xs text-right font-bold ${isGreen24h ? 'text-emerald-400' : 'text-red-400'}`}>
+                              <td className={`py-2.5 px-1.5 sm:py-4 sm:px-3 font-mono text-[10px] sm:text-xs text-right font-bold tabular-nums ${isGreen24h ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
                                 {isGreen24h ? '↗' : '↘'} {Math.abs(h24Change).toFixed(1)}%
                               </td>
 
-                              <td className="py-4 px-3 font-mono text-zinc-300 text-sm text-right font-semibold">
-                                ${tok.pair.fdv ? (tok.pair.fdv >= 1e6 ? `${(tok.pair.fdv / 1e6).toFixed(1)}M` : `${(tok.pair.fdv / 1e3).toFixed(0)}K`) : '420K'}
+                              <td className="py-2.5 px-1.5 sm:py-4 sm:px-3 font-mono text-slate-700 dark:text-zinc-300 text-[11px] sm:text-sm text-right font-semibold tabular-nums">
+                                {formatCompact(fdvVal, '$420K')}
                               </td>
 
-                              <td className="py-4 px-3 font-mono text-right text-sm font-semibold">
-                                <div className="flex items-center justify-end gap-2.5">
-                                  <span className="text-zinc-100 font-bold">
-                                    ${tok.pair.volume?.h24 ? (tok.pair.volume.h24 >= 1e6 ? `${(tok.pair.volume.h24 / 1e6).toFixed(1)}M` : `${(tok.pair.volume.h24 / 1e3).toFixed(0)}K`) : '1.5M'}
+                              <td className="py-2.5 px-1.5 sm:py-4 sm:px-3 font-mono text-right text-[11px] sm:text-sm font-semibold tabular-nums">
+                                <div className="flex items-center justify-end gap-1.5 sm:gap-2.5">
+                                  <span className="text-slate-900 dark:text-zinc-100 font-bold">
+                                    {formatCompact(volVal, '$1.5M')}
                                   </span>
                                   <button 
                                     onClick={(e) => {
@@ -1813,22 +3197,22 @@ export default function App() {
                                       setActiveToken(tok);
                                       toggleWatchlist();
                                     }}
-                                    className="text-zinc-600 hover:text-amber-400 transition"
+                                    className="text-slate-400 dark:text-zinc-600 hover:text-amber-500 dark:hover:text-amber-400 transition"
                                   >
-                                    <Star className={`w-3.5 h-3.5 ${isSaved ? 'text-amber-400 fill-amber-400' : ''}`} />
+                                    <Star className={`w-3 h-3 sm:w-3.5 sm:h-3.5 ${isSaved ? 'text-amber-500 dark:text-amber-400 fill-amber-500 dark:fill-amber-400' : ''}`} />
                                   </button>
                                 </div>
                               </td>
 
-                              <td className="py-4 px-3 text-center">
+                              <td className="py-2.5 px-1.5 sm:py-4 sm:px-3 text-center">
                                 <RiskBadge risk={isRiskSafe ? 'SAFE' : 'HIGH'} />
                               </td>
 
-                              <td className="py-4 px-4 text-right font-extrabold font-mono text-sm">
+                              <td className="py-2.5 px-2.5 sm:py-4 sm:px-4 text-right font-extrabold font-mono text-xs sm:text-sm tabular-nums">
                                 <span className={
-                                  tok.metrics.score >= 75 ? 'text-emerald-400' :
-                                  tok.metrics.score >= 45 ? 'text-yellow-400' :
-                                  tok.metrics.score >= 30 ? 'text-amber-500' : 'text-red-500'
+                                  tok.metrics.score >= 75 ? 'text-emerald-600 dark:text-emerald-400' :
+                                  tok.metrics.score >= 45 ? 'text-amber-600 dark:text-yellow-400' :
+                                  tok.metrics.score >= 30 ? 'text-orange-600 dark:text-amber-500' : 'text-red-600 dark:text-red-500'
                                 }>
                                   {tok.metrics.score}
                                 </span>
@@ -1850,59 +3234,59 @@ export default function App() {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
-              className="max-w-2xl mx-auto space-y-6"
+              className="max-w-2xl mx-auto space-y-4 sm:space-y-6"
             >
-              <div className="bg-[#08090E] border border-[#141824] rounded-2xl p-6 relative overflow-hidden shadow-2xl">
+              <div className="bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#141824] rounded-xl sm:rounded-2xl p-3.5 sm:p-6 relative overflow-hidden shadow-sm dark:shadow-2xl">
                 <div className="absolute top-0 right-0 w-48 h-48 bg-gradient-to-b from-teal-500/5 to-transparent blur-3xl pointer-events-none"></div>
 
-                <div className="flex items-center gap-3 mb-4">
-                  <Users className="w-7 h-7 text-emerald-400" />
-                  <h3 className="text-xl font-bold text-white">{t.referralTitle}</h3>
+                <div className="flex items-center gap-2 sm:gap-3 mb-3 sm:mb-4">
+                  <Users className="w-5 h-5 sm:w-7 sm:h-7 text-emerald-600 dark:text-emerald-400" />
+                  <h3 className="text-base sm:text-xl font-bold text-slate-900 dark:text-white">{t.referralTitle}</h3>
                 </div>
                 
-                <p className="text-sm text-zinc-400 leading-relaxed mb-6">
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-zinc-400 leading-relaxed mb-4 sm:mb-6">
                   {t.referralDesc}
                 </p>
 
                 {user ? (
-                  <div className="space-y-6">
+                  <div className="space-y-4 sm:space-y-6">
                     <div>
-                      <label className="text-[10px] font-mono text-zinc-500 uppercase block mb-1.5">{t.yourReferralLink}</label>
-                      <div className="flex">
+                      <label className="text-[9px] sm:text-[10px] font-mono text-slate-500 dark:text-zinc-500 uppercase block mb-1.5">{t.yourReferralLink}</label>
+                      <div className="flex min-w-0">
                         <input 
                           type="text" 
                           readOnly 
                           value={`https://cryptoscanners.pro/?ref=${user.referralCode}`}
-                          className="w-full bg-[#0C0E14] border border-[#1C2030] text-xs font-mono py-3 px-4 rounded-l-lg text-emerald-400 focus:outline-none"
+                          className="w-full min-w-0 bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] text-[11px] sm:text-xs font-mono py-2 sm:py-3 px-2.5 sm:px-4 rounded-l-lg text-emerald-600 dark:text-emerald-400 focus:outline-none"
                         />
                         <button 
                           onClick={() => {
                             navigator.clipboard.writeText(`https://cryptoscanners.pro/?ref=${user.referralCode}`);
                             showToast(t.copied);
                           }}
-                          className="bg-[#161924] hover:bg-[#1E2335] border-y border-r border-[#1C2030] px-4 rounded-r-lg transition text-zinc-300"
+                          className="bg-slate-100 hover:bg-slate-200 dark:bg-[#161924] dark:hover:bg-[#1E2335] border-y border-r border-slate-200 dark:border-[#1C2030] px-3 sm:px-4 rounded-r-lg transition text-slate-700 dark:text-zinc-300 shrink-0"
                         >
-                          <Copy className="w-4 h-4" />
+                          <Copy className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                         </button>
                       </div>
                     </div>
 
-                    <div className="bg-[#0C0E14] rounded-xl border border-[#1C2030] p-5 font-mono text-xs">
-                      <div className="flex justify-between mb-2 text-zinc-400 text-sm">
+                    <div className="bg-slate-50 dark:bg-[#0C0E14] rounded-xl border border-slate-200 dark:border-[#1C2030] p-3.5 sm:p-5 font-mono text-[11px] sm:text-xs">
+                      <div className="flex justify-between mb-2 text-slate-600 dark:text-zinc-400 text-xs sm:text-sm">
                         <span>{t.referredCount}</span>
-                        <span className="text-white font-extrabold">{user.referralCount || 0} / 3</span>
+                        <span className="text-slate-900 dark:text-white font-extrabold">{user.referralCount || 0} / 3</span>
                       </div>
                       
-                      <div className="w-full bg-[#161924] h-2.5 rounded-full overflow-hidden mb-4 border border-[#1C2030]/55">
+                      <div className="w-full bg-slate-200 dark:bg-[#161924] h-2 sm:h-2.5 rounded-full overflow-hidden mb-3 sm:mb-4 border border-slate-300/60 dark:border-[#1C2030]/55">
                         <div className="bg-emerald-500 h-full rounded-full transition-all duration-500" style={{ width: `${Math.min(100, ((user.referralCount || 0) / 3) * 100)}%` }}></div>
                       </div>
 
                       {user.referralCount >= 3 ? (
-                        <div className="text-xs text-emerald-400 font-bold text-center mt-1 bg-emerald-950/20 py-2 rounded-lg border border-emerald-500/20">
+                        <div className="text-[11px] sm:text-xs text-emerald-700 dark:text-emerald-400 font-bold text-center mt-1 bg-emerald-500/10 dark:bg-emerald-950/20 py-2 rounded-lg border border-emerald-500/25">
                           🎉 PRO MEMBERSHIP SUCCESSFULLY UNLOCKED VIA REFERRALS!
                         </div>
                       ) : (
-                        <div className="text-[11px] text-zinc-500 text-center leading-normal">
+                        <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-zinc-500 text-center leading-normal">
                           Invite {3 - (user.referralCount || 0)} more active crypto traders to get 30 days of PRO.
                         </div>
                       )}
@@ -1910,19 +3294,396 @@ export default function App() {
 
                     <button 
                       onClick={simulateInvites}
-                      className="w-full bg-[#161924] hover:bg-[#1E2335] border border-[#242C44] text-zinc-200 py-3 rounded-xl text-xs font-mono font-bold transition flex items-center justify-center gap-2"
+                      className="w-full bg-slate-100 hover:bg-slate-200 dark:bg-[#161924] dark:hover:bg-[#1E2335] border border-slate-300 dark:border-[#242C44] text-slate-800 dark:text-zinc-200 py-2.5 sm:py-3 rounded-xl text-[11px] sm:text-xs font-mono font-bold transition flex items-center justify-center gap-1.5 sm:gap-2"
                     >
-                      <Sparkles className="w-4 h-4 text-emerald-400" />
+                      <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600 dark:text-emerald-400" />
                       SIMULATE 3 INSTANT REFERRALS FOR TESTING
                     </button>
                   </div>
                 ) : (
                   <button 
                     onClick={() => { setAuthMode('login'); setShowAuthModal(true); }}
-                    className="w-full bg-zinc-900 hover:bg-zinc-800 text-zinc-300 py-3 rounded-xl text-xs font-mono font-bold transition border border-zinc-800"
+                    className="w-full bg-slate-100 hover:bg-slate-200 dark:bg-zinc-900 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-300 py-2.5 sm:py-3 rounded-xl text-[11px] sm:text-xs font-mono font-bold transition border border-slate-300 dark:border-zinc-800"
                   >
                     Please {t.loginButton} to Track Referrals
                   </button>
+                )}
+              </div>
+            </motion.div>
+          ) : activeSidebarTab === 'alerts' ? (
+            <motion.div
+              key="alerts-view"
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              className="max-w-4xl mx-auto space-y-4 sm:space-y-6 font-mono"
+            >
+              {/* ALERTS HEADER & BROWSER NOTIFICATION STATUS */}
+              <div className="bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#141824] rounded-xl sm:rounded-2xl p-3.5 sm:p-6 shadow-sm dark:shadow-2xl">
+                <div className="flex flex-wrap justify-between items-center gap-3 sm:gap-4 border-b border-slate-200 dark:border-[#141824] pb-3.5 sm:pb-5 mb-4 sm:mb-6">
+                  <div>
+                    <h2 className="text-base sm:text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2 sm:gap-2.5 font-sans">
+                      <BellRing className="w-4 h-4 sm:w-6 sm:h-6 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      {lang === 'ar' ? 'تنبيهات الأسعار المباشرة' : lang === 'fr' ? 'Alertes de Prix en Direct' : 'Custom Price Threshold Alerts'}
+                    </h2>
+                    <p className="text-[11px] sm:text-xs text-slate-600 dark:text-zinc-400 mt-1">
+                      {lang === 'ar'
+                        ? 'احفظ أهداف الأسعار في Firestore وتلقَّ إشعارات فورية في المتصفح عند تحققها كل ثانية.'
+                        : 'Saved in Firestore and evaluated every second against the live market stream.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                    <span className={`px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg text-[9px] sm:text-[10px] font-bold border ${
+                      notificationPermission === 'granted'
+                        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30'
+                        : notificationPermission === 'denied'
+                        ? 'bg-red-500/10 text-red-700 dark:text-red-400 border-red-500/30'
+                        : 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30'
+                    }`}>
+                      {notificationPermission === 'granted'
+                        ? (lang === 'ar' ? 'إشعارات المتصفح مفعّلة ✓' : 'Browser Notifications: ON')
+                        : notificationPermission === 'denied'
+                        ? (lang === 'ar' ? 'الإشعارات محظورة من المتصفح' : 'Notifications Blocked')
+                        : notificationPermission === 'unsupported'
+                        ? (lang === 'ar' ? 'تنبيهات داخل التطبيق مفعّلة' : 'In-App Alerts Active')
+                        : (lang === 'ar' ? 'بانتظار تفعيل إشعارات المتصفح' : 'Notifications: Not Enabled')}
+                    </span>
+                    {notificationPermission === 'default' && (
+                      <button
+                        onClick={requestBrowserNotificationPermission}
+                        className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-black text-[10px] sm:text-[11px] font-bold transition"
+                      >
+                        {lang === 'ar' ? 'تفعيل الإشعارات' : 'Enable Browser Alerts'}
+                      </button>
+                    )}
+                    {notificationPermission === 'granted' && (
+                      <button
+                        onClick={() => fireBrowserNotification('Crypto Scanners Test Alert', 'Real-time price alert notifications are active!', 'test-alert')}
+                        className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#121622] border border-slate-300 dark:border-[#242C44] text-slate-800 dark:text-zinc-200 dark:hover:text-white text-[10px] sm:text-[11px] font-bold transition"
+                      >
+                        {lang === 'ar' ? 'اختبار الإشعار' : 'Test Alert'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {!firebaseUser && (
+                  <div className="mb-4 sm:mb-6 bg-amber-500/10 dark:bg-amber-950/20 border border-amber-500/30 rounded-xl p-3 sm:p-4 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+                    <div className="text-[11px] sm:text-xs text-amber-700 dark:text-amber-300">
+                      {lang === 'ar'
+                        ? 'سجّل الدخول أو ادخل كضيف لحفظ تنبيهاتك ومزامنتها عبر Firestore.'
+                        : 'Sign in or enter as a Guest to save and monitor price alerts in Firestore.'}
+                    </div>
+                    <div className="flex items-center gap-1.5 sm:gap-2">
+                      <button
+                        onClick={signInAnonymously}
+                        className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-black text-[11px] sm:text-xs font-bold transition"
+                      >
+                        {lang === 'ar' ? 'دخول ضيف فوري' : 'Instant Guest Access'}
+                      </button>
+                      <button
+                        onClick={() => { setAuthMode('login'); setShowAuthModal(true); }}
+                        className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#121622] border border-slate-300 dark:border-[#242C44] text-slate-800 dark:text-zinc-200 dark:hover:text-white text-[11px] sm:text-xs font-bold transition"
+                      >
+                        {t.loginButton}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* CREATE NEW PRICE ALERT FORM */}
+                {(() => {
+                  const assetOptions = [
+                    ...marketIndices.map((idx) => ({
+                      key: `INDEX:${idx.symbol}`,
+                      pairAddress: `INDEX:${idx.symbol}`,
+                      tokenAddress: idx.symbol,
+                      symbol: idx.symbol,
+                      name: `${idx.symbol} Global Index`,
+                      chainId: 'global',
+                      price: Number(idx.price || 0),
+                    })),
+                    ...trendingTokens.map((tok) => ({
+                      key: tok.pair.pairAddress,
+                      pairAddress: tok.pair.pairAddress,
+                      tokenAddress: tok.pair.baseToken.address,
+                      symbol: tok.pair.baseToken.symbol,
+                      name: tok.pair.baseToken.name,
+                      chainId: tok.pair.chainId,
+                      price: parseFloat(tok.pair.priceUsd || '0'),
+                    })),
+                  ];
+
+                  const selectedAsset = assetOptions.find((a) => a.key === alertFormAssetKey) || assetOptions[0];
+                  const livePrice = selectedAsset?.price || 0;
+
+                  return (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!selectedAsset) return;
+                        const target = parseFloat(alertFormTarget);
+                        const ok = await createPriceAlert({
+                          pairAddress: selectedAsset.pairAddress,
+                          tokenAddress: selectedAsset.tokenAddress,
+                          symbol: selectedAsset.symbol,
+                          name: selectedAsset.name,
+                          chainId: selectedAsset.chainId,
+                          targetPrice: target,
+                          initialPrice: livePrice,
+                          condition: alertFormCondition,
+                        });
+                        if (ok) setAlertFormTarget('');
+                      }}
+                      className="bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] rounded-xl p-3 sm:p-4 space-y-3 sm:space-y-4"
+                    >
+                      <div className="flex flex-wrap justify-between items-center gap-2">
+                        <span className="text-[11px] sm:text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
+                          {lang === 'ar' ? 'إنشاء تنبيه سعر جديد' : 'Create Price Threshold Alert'}
+                        </span>
+                        {selectedAsset && livePrice > 0 && (
+                          <span className="text-[10px] sm:text-[11px] text-emerald-600 dark:text-emerald-400 font-bold">
+                            {lang === 'ar' ? 'السعر الحالي:' : 'Live:'} ${livePrice < 0.01 ? livePrice.toFixed(6) : livePrice.toLocaleString(undefined, { maximumFractionDigits: 4 })}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5 sm:gap-3">
+                        <div className="md:col-span-2 min-w-0">
+                          <label className="block text-[9px] sm:text-[10px] text-slate-500 dark:text-zinc-500 uppercase mb-1">
+                            {lang === 'ar' ? 'العملة' : 'Token / Market Index'}
+                          </label>
+                          <select
+                            value={selectedAsset?.key || ''}
+                            onChange={(e) => {
+                              setAlertFormAssetKey(e.target.value);
+                              const nextAsset = assetOptions.find((a) => a.key === e.target.value);
+                              if (nextAsset && nextAsset.price > 0) {
+                                const mult = alertFormCondition === 'above' ? 1.05 : 0.95;
+                                const p = nextAsset.price * mult;
+                                setAlertFormTarget(p < 0.01 ? p.toFixed(6) : p.toFixed(p >= 1 ? 2 : 5));
+                              }
+                            }}
+                            className="w-full min-w-0 bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#1C2030] rounded-lg px-2.5 py-1.5 sm:px-3 sm:py-2.5 text-[11px] sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500/50"
+                          >
+                            {assetOptions.map((a) => (
+                              <option key={a.key} value={a.key} className="bg-white dark:bg-[#08090E] text-slate-900 dark:text-white">
+                                ${a.symbol} · {a.name} (${a.price < 0.01 ? a.price.toFixed(6) : a.price.toLocaleString(undefined, { maximumFractionDigits: 4 })})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[9px] sm:text-[10px] text-slate-500 dark:text-zinc-500 uppercase mb-1">
+                            {lang === 'ar' ? 'الشرط' : 'Condition'}
+                          </label>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setAlertFormCondition('above')}
+                              className={`py-1.5 sm:py-2.5 rounded-lg text-[10px] sm:text-[11px] font-bold border transition flex items-center justify-center gap-1 ${
+                                alertFormCondition === 'above'
+                                  ? 'bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border-emerald-500/50'
+                                  : 'bg-white dark:bg-[#08090E] text-slate-600 dark:text-zinc-400 border-slate-200 dark:border-[#1C2030]'
+                              }`}
+                            >
+                              <TrendingUp className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                              {lang === 'ar' ? 'فوق' : 'Above'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setAlertFormCondition('below')}
+                              className={`py-1.5 sm:py-2.5 rounded-lg text-[10px] sm:text-[11px] font-bold border transition flex items-center justify-center gap-1 ${
+                                alertFormCondition === 'below'
+                                  ? 'bg-red-500/15 dark:bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/50'
+                                  : 'bg-white dark:bg-[#08090E] text-slate-600 dark:text-zinc-400 border-slate-200 dark:border-[#1C2030]'
+                              }`}
+                            >
+                              <TrendingDown className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                              {lang === 'ar' ? 'تحت' : 'Below'}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="min-w-0">
+                          <label className="block text-[9px] sm:text-[10px] text-slate-500 dark:text-zinc-500 uppercase mb-1">
+                            {lang === 'ar' ? 'السعر المستهدف ($)' : 'Target Price (USD)'}
+                          </label>
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            required
+                            placeholder={livePrice > 0 ? String(livePrice) : '0.00'}
+                            value={alertFormTarget}
+                            onChange={(e) => setAlertFormTarget(e.target.value)}
+                            className="w-full min-w-0 bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#1C2030] rounded-lg px-2.5 py-1.5 sm:px-3 sm:py-2.5 text-[11px] sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500/50"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 pt-1">
+                        <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
+                          <span className="text-[9px] sm:text-[10px] text-slate-500 dark:text-zinc-500">{lang === 'ar' ? 'اختصارات:' : 'Quick presets:'}</span>
+                          {[-0.1, -0.05, 0.05, 0.1, 0.25].map((delta) => (
+                            <button
+                              key={delta}
+                              type="button"
+                              disabled={livePrice <= 0}
+                              onClick={() => {
+                                const nextP = livePrice * (1 + delta);
+                                setAlertFormCondition(delta >= 0 ? 'above' : 'below');
+                                setAlertFormTarget(nextP < 0.01 ? nextP.toFixed(6) : nextP.toFixed(nextP >= 1 ? 2 : 5));
+                              }}
+                              className="px-1.5 py-0.5 sm:px-2 sm:py-1 rounded bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#1C2030] hover:border-emerald-500/40 text-[9px] sm:text-[10px] text-slate-700 dark:text-zinc-300 transition"
+                            >
+                              {delta > 0 ? `+${delta * 100}%` : `${delta * 100}%`}
+                            </button>
+                          ))}
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={isSavingAlert || !selectedAsset}
+                          className="px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 disabled:bg-slate-300 dark:disabled:bg-zinc-800 text-white dark:text-black text-[11px] sm:text-xs font-bold transition flex items-center gap-1.5"
+                        >
+                          <BellRing className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                          {isSavingAlert
+                            ? (lang === 'ar' ? 'جارٍ الحفظ...' : 'Saving...')
+                            : (lang === 'ar' ? 'حفظ التنبيه' : 'Save Price Alert')}
+                        </button>
+                      </div>
+                    </form>
+                  );
+                })()}
+              </div>
+
+              {/* ACTIVE ALERTS LIST */}
+              <div className="bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#141824] rounded-xl sm:rounded-2xl p-3.5 sm:p-6 shadow-sm dark:shadow-2xl space-y-3 sm:space-y-4">
+                <div className="flex justify-between items-center border-b border-slate-200 dark:border-[#141824] pb-2.5 sm:pb-3">
+                  <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
+                    {lang === 'ar' ? 'التنبيهات النشطة' : 'Active Price Alerts'} ({priceAlerts.filter(a => a.status === 'active').length})
+                  </h3>
+                  <span className="text-[9px] sm:text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">
+                    {alertsEnabled ? (lang === 'ar' ? 'مراقبة كل ثانية ●' : 'MONITORING 1s ●') : (lang === 'ar' ? 'متوقف مؤقتاً' : 'PAUSED')}
+                  </span>
+                </div>
+
+                {priceAlerts.filter(a => a.status === 'active').length === 0 ? (
+                  <div className="text-center py-6 sm:py-8 text-[11px] sm:text-xs text-slate-500 dark:text-zinc-500">
+                    {lang === 'ar'
+                      ? 'لا توجد تنبيهات نشطة حالياً. أضف هدفاً سعرياً من النموذج أعلاه أو من أي عملة.'
+                      : 'No active price alerts yet. Set a target above or from any token terminal.'}
+                  </div>
+                ) : (
+                  <div className="space-y-2 sm:space-y-2.5">
+                    {priceAlerts.filter(a => a.status === 'active').map((alert) => {
+                      const matchedIdx = alert.pairAddress.startsWith('INDEX:')
+                        ? marketIndices.find(i => `INDEX:${i.symbol}` === alert.pairAddress)
+                        : null;
+                      const matchedTok = !matchedIdx
+                        ? trendingTokens.find(t => t.pair.pairAddress === alert.pairAddress)
+                        : null;
+                      const currentLive = matchedIdx
+                        ? Number(matchedIdx.price || 0)
+                        : matchedTok
+                        ? parseFloat(matchedTok.pair.priceUsd || '0')
+                        : 0;
+                      const diffPct = currentLive > 0
+                        ? (((alert.targetPrice - currentLive) / currentLive) * 100).toFixed(2)
+                        : null;
+
+                      const alertImgUrl =
+                        matchedIdx?.imageUrl ||
+                        matchedTok?.pair.info?.imageUrl ||
+                        trendingTokens.find(t => t.pair.baseToken.symbol.toUpperCase() === alert.symbol.toUpperCase())?.pair.info?.imageUrl;
+
+                      return (
+                        <div key={alert.id} className="bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] rounded-xl p-2.5 sm:p-4 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+                          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                            <TokenAvatar symbol={alert.symbol} imageUrl={alertImgUrl} size="md" />
+                            <span className={`px-1.5 py-0.5 sm:px-2 sm:py-1 rounded text-[9px] sm:text-[10px] font-extrabold border shrink-0 ${
+                              alert.condition === 'above'
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30'
+                                : 'bg-red-500/15 text-red-700 dark:text-red-400 border-red-500/30'
+                            }`}>
+                              {alert.condition === 'above' ? '≥ ABOVE' : '≤ BELOW'}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                                ${alert.symbol} <span className="text-[9px] sm:text-[10px] text-slate-500 dark:text-zinc-500 font-normal">({alert.chainId.toUpperCase()})</span>
+                              </div>
+                              <div className="text-[10px] sm:text-[11px] text-slate-600 dark:text-zinc-400 mt-0.5">
+                                {lang === 'ar' ? 'الهدف:' : 'Target:'}{' '}
+                                <span className="text-slate-900 dark:text-white font-bold">
+                                  ${alert.targetPrice < 0.01 ? alert.targetPrice.toFixed(6) : alert.targetPrice.toLocaleString(undefined, { maximumFractionDigits: 4 })}
+                                </span>
+                                {currentLive > 0 && (
+                                  <span className="text-slate-500 dark:text-zinc-500 ml-1.5 sm:ml-2">
+                                    · {lang === 'ar' ? 'الحالي:' : 'Live:'} ${currentLive < 0.01 ? currentLive.toFixed(6) : currentLive.toLocaleString(undefined, { maximumFractionDigits: 4 })}
+                                    {diffPct !== null && ` (${Number(diffPct) >= 0 ? '+' : ''}${diffPct}%)`}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            onClick={() => deletePriceAlert(alert.id)}
+                            className="p-1.5 sm:p-2 rounded-lg bg-white hover:bg-red-500/10 dark:bg-[#161924] dark:hover:bg-red-500/15 text-slate-500 dark:text-zinc-400 hover:text-red-600 dark:hover:text-red-400 border border-slate-200 dark:border-[#242C44] transition shrink-0"
+                            title="Delete Alert"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* TRIGGERED HISTORY */}
+                {priceAlerts.some(a => a.status === 'triggered') && (
+                  <div className="pt-3 sm:pt-4 border-t border-slate-200 dark:border-[#141824] space-y-2 sm:space-y-2.5">
+                    <h4 className="text-[11px] sm:text-xs font-bold text-slate-600 dark:text-zinc-400 uppercase tracking-wider">
+                      {lang === 'ar' ? 'التنبيهات المتحققة' : 'Triggered Alerts History'} ({priceAlerts.filter(a => a.status === 'triggered').length})
+                    </h4>
+                    {priceAlerts.filter(a => a.status === 'triggered').map((alert) => {
+                      const trigImgUrl =
+                        marketIndices.find(i => i.symbol === alert.symbol)?.imageUrl ||
+                        trendingTokens.find(
+                          t => t.pair.pairAddress === alert.pairAddress || t.pair.baseToken.symbol.toUpperCase() === alert.symbol.toUpperCase()
+                        )?.pair.info?.imageUrl;
+                      return (
+                      <div key={alert.id} className="bg-emerald-500/5 dark:bg-[#0A110E] border border-emerald-500/30 dark:border-emerald-500/25 rounded-xl p-2.5 sm:p-3.5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+                        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                          <TokenAvatar symbol={alert.symbol} imageUrl={trigImgUrl} size="sm" />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                              <span className="text-[8px] sm:text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
+                                ✓ TRIGGERED
+                              </span>
+                              <span className="text-[11px] sm:text-xs font-extrabold text-slate-900 dark:text-white">${alert.symbol}</span>
+                              <span className="text-[10px] sm:text-[11px] text-slate-600 dark:text-zinc-400">
+                                {alert.condition === 'above' ? '≥' : '≤'} ${alert.targetPrice}
+                              </span>
+                            </div>
+                            <div className="text-[9px] sm:text-[10px] text-slate-500 dark:text-zinc-500 mt-1 truncate">
+                              {lang === 'ar' ? 'السعر عند التفعيل:' : 'Triggered at:'} ${alert.triggeredPrice ?? alert.targetPrice} · {alert.triggeredAt ? new Date(alert.triggeredAt).toLocaleString() : ''}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => deletePriceAlert(alert.id)}
+                          className="p-1.5 rounded-lg text-slate-500 dark:text-zinc-500 hover:text-red-600 dark:hover:text-red-400 transition shrink-0"
+                          title="Delete"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                        </button>
+                      </div>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             </motion.div>
@@ -1932,50 +3693,50 @@ export default function App() {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
-              className="max-w-4xl mx-auto space-y-6"
+              className="max-w-4xl mx-auto space-y-4 sm:space-y-6"
             >
-              <div className="bg-[#08090E] border border-[#141824] rounded-2xl p-6 shadow-2xl">
-                <div className="flex justify-between items-center mb-6">
-                  <div className="flex items-center gap-2.5">
-                    <BarChart2 className="w-6 h-6 text-emerald-400" />
-                    <h3 className="text-lg font-bold text-white">AI Deep Quantitative Reports</h3>
+              <div className="bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#141824] rounded-xl sm:rounded-2xl p-3.5 sm:p-6 shadow-sm dark:shadow-2xl">
+                <div className="flex flex-wrap justify-between items-center gap-2 mb-4 sm:mb-6">
+                  <div className="flex items-center gap-2 sm:gap-2.5">
+                    <BarChart2 className="w-4 h-4 sm:w-6 sm:h-6 text-emerald-600 dark:text-emerald-400" />
+                    <h3 className="text-sm sm:text-lg font-bold text-slate-900 dark:text-white">AI Deep Quantitative Reports</h3>
                   </div>
-                  <span className="text-xs font-mono text-zinc-500">POWERED BY GEMINI 3.5 AI</span>
+                  <span className="text-[10px] sm:text-xs font-mono text-slate-500 dark:text-zinc-500">POWERED BY GEMINI 3.5 AI</span>
                 </div>
 
-                <p className="text-xs text-zinc-400 mb-6 leading-relaxed">
+                <p className="text-[11px] sm:text-xs text-slate-600 dark:text-zinc-400 mb-4 sm:mb-6 leading-relaxed">
                   Deep intelligence quant forecast scans on multi-chain token smart contracts. Check active token reports below or select any token from the Live Signals list.
                 </p>
 
                 {activeToken ? (
-                  <div className="space-y-4">
-                    <div className="bg-[#0C0E14] border border-[#1C2030] rounded-xl p-4 flex justify-between items-center">
-                      <div>
-                        <span className="text-[10px] text-zinc-500 uppercase block font-mono">SELECTED TARGET CONTRACT</span>
-                        <span className="text-white font-extrabold text-sm">{activeToken.pair.baseToken.name} (${activeToken.pair.baseToken.symbol})</span>
+                  <div className="space-y-3 sm:space-y-4">
+                    <div className="bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] rounded-xl p-3 sm:p-4 flex flex-wrap justify-between items-center gap-2.5">
+                      <div className="min-w-0">
+                        <span className="text-[9px] sm:text-[10px] text-slate-500 dark:text-zinc-500 uppercase block font-mono">SELECTED TARGET CONTRACT</span>
+                        <span className="text-slate-900 dark:text-white font-extrabold text-xs sm:text-sm truncate block">{activeToken.pair.baseToken.name} (${activeToken.pair.baseToken.symbol})</span>
                       </div>
                       <button 
                         onClick={generateAiReport} 
                         disabled={isGeneratingAi}
-                        className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 disabled:bg-zinc-800 text-black font-bold font-mono text-xs rounded-lg transition flex items-center gap-2"
+                        className="px-3 py-1.5 sm:px-4 sm:py-2 bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 disabled:bg-slate-300 dark:disabled:bg-zinc-800 text-white dark:text-black font-bold font-mono text-[11px] sm:text-xs rounded-lg transition flex items-center gap-1.5 sm:gap-2 shrink-0"
                       >
-                        {isGeneratingAi ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                        {isGeneratingAi ? <RefreshCw className="w-3 h-3 sm:w-3.5 sm:h-3.5 animate-spin" /> : <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5" />}
                         Generate Report
                       </button>
                     </div>
 
                     {aiAnalysis ? (
-                      <div className="bg-[#0C0E14] border border-[#1C2030] rounded-xl p-5 text-xs font-mono leading-relaxed text-zinc-300 whitespace-pre-line">
+                      <div className="bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] rounded-xl p-3.5 sm:p-5 text-[11px] sm:text-xs font-mono leading-relaxed text-slate-700 dark:text-zinc-300 whitespace-pre-line">
                         {aiAnalysis}
                       </div>
                     ) : (
-                      <div className="text-center py-12 text-zinc-500 font-mono">
+                      <div className="text-center py-8 sm:py-12 text-xs text-slate-500 dark:text-zinc-500 font-mono">
                         Click Generate Report above to launch live quantitative vector synthesis.
                       </div>
                     )}
                   </div>
                 ) : (
-                  <div className="text-center py-12 text-zinc-500 font-mono border border-dashed border-[#1C2030] rounded-xl">
+                  <div className="text-center py-8 sm:py-12 text-xs text-slate-500 dark:text-zinc-500 font-mono border border-dashed border-slate-300 dark:border-[#1C2030] rounded-xl px-4">
                     Please select a token from the Live Signals list or Search above to generate an AI quant report.
                   </div>
                 )}
@@ -1987,64 +3748,64 @@ export default function App() {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
-              className="max-w-4xl mx-auto space-y-6 font-mono"
+              className="max-w-4xl mx-auto space-y-4 sm:space-y-6 font-mono"
             >
-              <div className="bg-[#08090E] border border-[#141824] rounded-2xl p-6 shadow-2xl">
-                <div className="flex justify-between items-center mb-6 border-b border-[#141824] pb-4">
+              <div className="bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#141824] rounded-xl sm:rounded-2xl p-3.5 sm:p-6 shadow-sm dark:shadow-2xl">
+                <div className="flex flex-wrap justify-between items-center gap-3 mb-4 sm:mb-6 border-b border-slate-200 dark:border-[#141824] pb-3 sm:pb-4">
                   <div>
-                    <span className="text-[10px] text-zinc-500 block uppercase">DEFI WALLET PORTFOLIO</span>
-                    <h3 className="text-lg font-bold text-white flex items-center gap-2 mt-1">
-                      <Wallet className="w-5 h-5 text-emerald-400" />
+                    <span className="text-[9px] sm:text-[10px] text-slate-500 dark:text-zinc-500 block uppercase">DEFI WALLET PORTFOLIO</span>
+                    <h3 className="text-sm sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2 mt-0.5 sm:mt-1">
+                      <Wallet className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-600 dark:text-emerald-400" />
                       Mock Net Worth Portfolio
                     </h3>
                   </div>
                   <div className="text-right">
-                    <span className="text-xl font-bold text-emerald-400 block">$42,910.85</span>
-                    <span className="text-[10px] text-emerald-500 block">+12.4% TODAY</span>
+                    <span className="text-base sm:text-xl font-bold text-emerald-600 dark:text-emerald-400 block">$42,910.85</span>
+                    <span className="text-[9px] sm:text-[10px] text-emerald-600 dark:text-emerald-500 block">+12.4% TODAY</span>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-                  <div className="bg-[#0C0E14] border border-[#1C2030] p-4 rounded-xl">
-                    <span className="text-[10px] text-zinc-500 uppercase block">ETH WALLET VALUE</span>
-                    <span className="text-md font-bold text-white block mt-1">$22,410.50</span>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-4 mb-4 sm:mb-6">
+                  <div className="bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] p-3 sm:p-4 rounded-xl">
+                    <span className="text-[9px] sm:text-[10px] text-slate-500 dark:text-zinc-500 uppercase block">ETH WALLET VALUE</span>
+                    <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-white block mt-1">$22,410.50</span>
                   </div>
-                  <div className="bg-[#0C0E14] border border-[#1C2030] p-4 rounded-xl">
-                    <span className="text-[10px] text-zinc-500 uppercase block">SOL WALLET VALUE</span>
-                    <span className="text-md font-bold text-white block mt-1">$15,500.35</span>
+                  <div className="bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] p-3 sm:p-4 rounded-xl">
+                    <span className="text-[9px] sm:text-[10px] text-slate-500 dark:text-zinc-500 uppercase block">SOL WALLET VALUE</span>
+                    <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-white block mt-1">$15,500.35</span>
                   </div>
-                  <div className="bg-[#0C0E14] border border-[#1C2030] p-4 rounded-xl">
-                    <span className="text-[10px] text-zinc-500 uppercase block">BSC/BASE WALLET VALUE</span>
-                    <span className="text-md font-bold text-white block mt-1">$5,000.00</span>
+                  <div className="bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] p-3 sm:p-4 rounded-xl">
+                    <span className="text-[9px] sm:text-[10px] text-slate-500 dark:text-zinc-500 uppercase block">BSC/BASE WALLET VALUE</span>
+                    <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-white block mt-1">$5,000.00</span>
                   </div>
                 </div>
 
-                <h4 className="text-xs font-bold text-white uppercase tracking-wider mb-3">Asset Distribution</h4>
-                <div className="space-y-3">
+                <h4 className="text-[11px] sm:text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider mb-2.5 sm:mb-3">Asset Distribution</h4>
+                <div className="space-y-2.5 sm:space-y-3">
                   <div>
-                    <div className="flex justify-between text-xs text-zinc-400 mb-1">
+                    <div className="flex justify-between text-[11px] sm:text-xs text-slate-600 dark:text-zinc-400 mb-1">
                       <span>Ethereum (ETH)</span>
                       <span>52% ($22.4K)</span>
                     </div>
-                    <div className="w-full bg-zinc-800 h-2 rounded-full overflow-hidden">
+                    <div className="w-full bg-slate-200 dark:bg-zinc-800 h-1.5 sm:h-2 rounded-full overflow-hidden">
                       <div className="bg-blue-500 h-full rounded-full" style={{ width: '52%' }}></div>
                     </div>
                   </div>
                   <div>
-                    <div className="flex justify-between text-xs text-zinc-400 mb-1">
+                    <div className="flex justify-between text-[11px] sm:text-xs text-slate-600 dark:text-zinc-400 mb-1">
                       <span>Solana (SOL)</span>
                       <span>36% ($15.5K)</span>
                     </div>
-                    <div className="w-full bg-zinc-800 h-2 rounded-full overflow-hidden">
+                    <div className="w-full bg-slate-200 dark:bg-zinc-800 h-1.5 sm:h-2 rounded-full overflow-hidden">
                       <div className="bg-purple-500 h-full rounded-full" style={{ width: '36%' }}></div>
                     </div>
                   </div>
                   <div>
-                    <div className="flex justify-between text-xs text-zinc-400 mb-1">
+                    <div className="flex justify-between text-[11px] sm:text-xs text-slate-600 dark:text-zinc-400 mb-1">
                       <span>Binance Smart Chain (BSC)</span>
                       <span>12% ($5.0K)</span>
                     </div>
-                    <div className="w-full bg-zinc-800 h-2 rounded-full overflow-hidden">
+                    <div className="w-full bg-slate-200 dark:bg-zinc-800 h-1.5 sm:h-2 rounded-full overflow-hidden">
                       <div className="bg-yellow-500 h-full rounded-full" style={{ width: '12%' }}></div>
                     </div>
                   </div>
@@ -2058,47 +3819,47 @@ export default function App() {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
-              className="max-w-2xl mx-auto space-y-6"
+              className="max-w-2xl mx-auto space-y-4 sm:space-y-6"
             >
-              <div className="bg-[#08090E] border border-[#141824] rounded-2xl p-6 shadow-2xl">
-                <div className="flex items-center gap-4 border-b border-[#141824] pb-4 mb-6">
-                  <div className="w-14 h-14 bg-emerald-500/10 border border-emerald-500/35 rounded-full flex items-center justify-center text-emerald-400 text-xl font-extrabold font-sans">
+              <div className="bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#141824] rounded-xl sm:rounded-2xl p-3.5 sm:p-6 shadow-sm dark:shadow-2xl">
+                <div className="flex items-center gap-3 sm:gap-4 border-b border-slate-200 dark:border-[#141824] pb-3.5 sm:pb-4 mb-4 sm:mb-6">
+                  <div className="w-11 h-11 sm:w-14 sm:h-14 bg-emerald-500/10 border border-emerald-500/35 rounded-full flex items-center justify-center text-emerald-600 dark:text-emerald-400 text-lg sm:text-xl font-extrabold font-sans shrink-0">
                     {user?.email ? user.email.slice(0, 1).toUpperCase() : 'G'}
                   </div>
-                  <div>
-                    <h3 className="text-lg font-bold text-white">{user?.email ? user.email.split('@')[0] : 'Guest Terminal User'}</h3>
-                    <p className="text-xs text-zinc-500 font-mono mt-0.5">{user?.email || 'anonymous guest account'}</p>
+                  <div className="min-w-0">
+                    <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white truncate">{user?.email ? user.email.split('@')[0] : 'Guest Terminal User'}</h3>
+                    <p className="text-[11px] sm:text-xs text-slate-500 dark:text-zinc-500 font-mono mt-0.5 truncate">{user?.email || 'anonymous guest account'}</p>
                   </div>
                 </div>
 
-                <div className="space-y-4 font-mono text-xs">
-                  <div className="flex justify-between py-2 border-b border-[#141824] text-zinc-400">
+                <div className="space-y-2.5 sm:space-y-4 font-mono text-[11px] sm:text-xs">
+                  <div className="flex justify-between py-1.5 sm:py-2 border-b border-slate-200 dark:border-[#141824] text-slate-600 dark:text-zinc-400">
                     <span>Active Subscription Plan</span>
-                    <span className="text-white font-extrabold uppercase">{user?.subscriptionStatus === 'pro' ? '★ PRO MEMBER' : 'FREE USER'}</span>
+                    <span className="text-slate-900 dark:text-white font-extrabold uppercase">{user?.subscriptionStatus === 'pro' ? '★ PRO MEMBER' : 'FREE USER'}</span>
                   </div>
-                  <div className="flex justify-between py-2 border-b border-[#141824] text-zinc-400">
+                  <div className="flex justify-between py-1.5 sm:py-2 border-b border-slate-200 dark:border-[#141824] text-slate-600 dark:text-zinc-400">
                     <span>Valid Terminus Date</span>
-                    <span className="text-zinc-300 font-bold">{user?.proUntil ? new Date(user.proUntil).toLocaleDateString() : 'N/A'}</span>
+                    <span className="text-slate-700 dark:text-zinc-300 font-bold">{user?.proUntil ? new Date(user.proUntil).toLocaleDateString() : 'N/A'}</span>
                   </div>
-                  <div className="flex justify-between py-2 border-b border-[#141824] text-zinc-400">
+                  <div className="flex justify-between py-1.5 sm:py-2 border-b border-slate-200 dark:border-[#141824] text-slate-600 dark:text-zinc-400">
                     <span>Unique Referral Code</span>
-                    <span className="text-emerald-400 font-bold">{user?.referralCode || 'N/A'}</span>
+                    <span className="text-emerald-600 dark:text-emerald-400 font-bold">{user?.referralCode || 'N/A'}</span>
                   </div>
-                  <div className="flex justify-between py-2 text-zinc-400">
+                  <div className="flex justify-between py-1.5 sm:py-2 text-slate-600 dark:text-zinc-400">
                     <span>Total Registered Referrals</span>
-                    <span className="text-white font-bold">{user?.referralCount || 0} active friends</span>
+                    <span className="text-slate-900 dark:text-white font-bold">{user?.referralCount || 0} active friends</span>
                   </div>
                 </div>
 
                 {isProUnlocked ? (
-                  <div className="w-full mt-6 py-3 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-center rounded-xl font-bold font-mono text-xs tracking-wider">
+                  <div className="w-full mt-4 sm:mt-6 py-2.5 sm:py-3 bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 dark:text-emerald-400 text-center rounded-xl font-bold font-mono text-[11px] sm:text-xs tracking-wider">
                     {lang === 'ar' ? 'باقة PRO مفعلة مجاناً حالياً' : 'PRO Plan Active (Temporarily Free)'}
                   </div>
                 ) : (
                   (!user || user.subscriptionStatus !== 'pro') && (
                     <button 
                       onClick={() => setShowCheckoutModal(true)}
-                      className="w-full mt-6 py-3 bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-400 hover:to-yellow-500 text-black rounded-xl font-bold font-mono text-xs tracking-wider transition shadow-lg"
+                      className="w-full mt-4 sm:mt-6 py-2.5 sm:py-3 bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-400 hover:to-yellow-500 text-black rounded-xl font-bold font-mono text-[11px] sm:text-xs tracking-wider transition shadow-lg"
                     >
                       Upgrade to PRO for $29.99/mo
                     </button>
@@ -2110,12 +3871,12 @@ export default function App() {
         </AnimatePresence>
 
         {/* Footer info bar */}
-        <footer className="mt-16 border-t border-[#141824] py-8 text-center text-zinc-500 font-mono text-[10px] leading-relaxed">
+        <footer className="mt-8 sm:mt-16 border-t border-slate-200 dark:border-[#141824] py-5 sm:py-8 text-center text-slate-500 dark:text-zinc-500 font-mono text-[9px] sm:text-[10px] leading-relaxed">
           <p>SECURE SSL TERMINAL WITH PROXIED ENCRYPTED DEFI QUANTS ACCESS</p>
           <p className="mt-1">ALL TRANSACTIONS POOLED ON CHAIN. TRADING COVERS SUBSTANTIAL VOLATILITY RISKS.</p>
         </footer>
 
-      </div>
+      </main>
 
       {/* FULL SCREEN PRO TRADING TERMINAL OVERLAY */}
       <AnimatePresence>
@@ -2124,7 +3885,6 @@ export default function App() {
           const name = activeToken.pair.baseToken.name;
           const chainId = activeToken.pair.chainId;
           const priceNum = parseFloat(activeToken.pair.priceUsd || '0.00009471');
-          const isCheap = priceNum < 1;
           const pct = activeToken.pair.priceChange?.h24 || 0;
 
           // Scaled price calculations for deterministic high-fidelity chart
@@ -2168,6 +3928,7 @@ export default function App() {
           };
 
           const formatVal = (val: number) => {
+            if (val >= 1e12) return `$${(val / 1e12).toFixed(2)}T`;
             if (val >= 1000000000) return `$${(val / 1000000000).toFixed(1)}B`;
             if (val >= 1000000) return `$${(val / 1000000).toFixed(1)}M`;
             if (val >= 1000) return `$${(val / 1000).toFixed(0)}K`;
@@ -2204,191 +3965,230 @@ export default function App() {
           const volSpikeRatio = (vol5m / Math.max(1, vol1h / 12)).toFixed(1);
 
           const lpDensityRatio = ((liquidityUsd / Math.max(1, mcapValue)) * 100).toFixed(2);
+          const isCexToken = activeToken.pair.listingType === 'CEX' || chainId === 'cex';
+
+          const svgGridColor = theme === 'dark' ? '#141824' : '#E2E8F0';
+          const svgAxisColor = theme === 'dark' ? '#4A5568' : '#64748B';
+          const svgTagBg = theme === 'dark' ? '#10B981' : '#059669';
+          const svgTagText = theme === 'dark' ? '#000000' : '#FFFFFF';
+          const svgCrossBoxBg = theme === 'dark' ? '#1C2030' : '#FFFFFF';
+          const svgCrossBoxStroke = theme === 'dark' ? '#4A5568' : '#CBD5E1';
+          const svgCrossBoxText = theme === 'dark' ? '#FFFFFF' : '#0F172A';
 
           const getDynamicAiSummary = () => {
-            const chain = chainId.toUpperCase();
             const changeStr = pct >= 0 ? `+${pct}%` : `${pct}%`;
             const score = activeToken.metrics.score;
-            return `Fresh ${chain} launch — 0h old. Net buy pressure (${activeToken.pair.txns?.h1?.buys || 777}/${activeToken.pair.txns?.h1?.sells || 545} buy/sell). ${changeStr} surge in 1h. AI rates this a high-conviction entry with ${score}% predictive alpha.`;
+            if (isCexToken) {
+              const exList = (activeToken.pair.listedExchanges || [activeToken.pair.primaryExchange || 'Binance']).join(', ');
+              return `Tier-1 Spot CEX asset listed on ${exList}. 24h orderbook flow (${buys1h}/${sells1h} buy/sell balance), ${changeStr} 24h move. Quant AI confidence: ${score}/100.`;
+            }
+            const chain = chainId.toUpperCase();
+            return `Live ${chain} pair — Net buy pressure (${buys1h}/${sells1h} buy/sell). ${changeStr} 24h move. AI rates this entry with ${score}% predictive alpha.`;
           };
 
           return (
-            <div className="fixed inset-0 bg-[#040406] z-50 flex flex-col font-mono text-xs select-none overflow-hidden text-[#C3C5CB]">
+            <div className="fixed inset-0 bg-[#F4F6FA] dark:bg-[#040406] z-50 flex flex-col font-mono text-[11px] sm:text-xs select-none overflow-hidden text-slate-700 dark:text-[#C3C5CB]">
               
               {/* TOP HEADER STATUS BAR */}
-              <header className="flex items-center justify-between border-b border-[#141824] bg-[#08090E] px-4 py-3 shrink-0">
-                <div className="flex items-center gap-3">
+              <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-[#141824] bg-white dark:bg-[#08090E] px-2.5 py-2 sm:px-4 sm:py-3 shrink-0">
+                <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
                   <button 
                     onClick={() => setIsDrawerOpen(false)} 
-                    className="flex items-center gap-1.5 text-zinc-400 hover:text-white transition font-mono font-bold text-sm bg-transparent border-0 cursor-pointer p-0"
+                    className="flex items-center gap-1 sm:gap-1.5 text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white transition font-mono font-bold text-xs sm:text-sm bg-transparent border-0 cursor-pointer p-0"
                   >
-                    <svg viewBox="0 0 24 24" className="w-4 h-4 stroke-current fill-none stroke-[2.5]" strokeLinecap="round" strokeLinejoin="round">
+                    <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-current fill-none stroke-[2.5]" strokeLinecap="round" strokeLinejoin="round">
                       <line x1="19" y1="12" x2="5" y2="12"></line>
                       <polyline points="12 19 5 12 12 5"></polyline>
                     </svg>
                     <span>Signals</span>
-                    <span className="text-zinc-600 text-[10px]">↻ Retry</span>
                   </button>
 
-                  <div className="w-[1px] h-4 bg-[#141824] mx-1"></div>
+                  <div className="w-[1px] h-3.5 sm:h-4 bg-slate-200 dark:bg-[#141824] mx-0.5 sm:mx-1"></div>
 
-                  <div className="flex items-center gap-2">
-                    <div className="w-7 h-7 rounded-lg bg-[#0C0E14] border border-[#1C2030] overflow-hidden flex items-center justify-center shrink-0">
-                      {activeToken.pair.info?.imageUrl ? (
-                        <img src={activeToken.pair.info.imageUrl} alt={symbol} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                      ) : (
-                        <span className="text-emerald-400 font-bold text-[10px]">{symbol.slice(0, 2).toUpperCase()}</span>
-                      )}
-                    </div>
+                  <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap">
+                    <TokenAvatar
+                      symbol={symbol}
+                      imageUrl={activeToken.pair.info?.imageUrl}
+                      size="lg"
+                    />
                     <div>
                       <div className="flex items-center gap-1.5">
-                        <span className="text-white font-extrabold text-sm">${symbol}</span>
-                        <span className="text-zinc-500 text-[10px]">↻ Retry</span>
+                        <span className="text-slate-900 dark:text-white font-extrabold text-xs sm:text-sm">${symbol}</span>
                       </div>
-                      <span className="text-zinc-500 text-[10px] block -mt-0.5">{name}</span>
+                      <span className="text-slate-500 dark:text-zinc-500 text-[9px] sm:text-[10px] block -mt-0.5 max-w-[110px] sm:max-w-none truncate">{name}</span>
                     </div>
 
-                    <span className="bg-[#805AD5]/10 border border-[#805AD5]/30 text-[#B794F4] text-[9px] font-bold px-1.5 py-0.5 rounded uppercase ml-2 tracking-wider">
-                      {chainId.toUpperCase()}
-                    </span>
+                    {isCexToken ? (
+                      (activeToken.pair.listedExchanges || ['Binance']).map((ex) => (
+                        <span
+                          key={ex}
+                          className={`text-[8px] sm:text-[9px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wider border ${
+                            ex === 'Binance'
+                              ? 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-300'
+                              : 'bg-sky-500/10 border-sky-500/30 text-sky-700 dark:text-sky-300'
+                          }`}
+                        >
+                          {ex}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="bg-purple-500/10 border border-purple-500/30 text-purple-700 dark:text-[#B794F4] text-[8px] sm:text-[9px] font-bold px-1.5 py-0.5 rounded uppercase ml-0.5 sm:ml-2 tracking-wider">
+                        {chainId.toUpperCase()}
+                      </span>
+                    )}
 
-                    <span className="bg-yellow-500/10 border border-yellow-500/20 text-yellow-400 text-[9px] font-bold px-1.5 py-0.5 rounded uppercase ml-1 tracking-wider">
-                      MODERATE
+                    <span className="bg-yellow-500/10 border border-yellow-500/25 text-amber-700 dark:text-yellow-400 text-[8px] sm:text-[9px] font-bold px-1.5 py-0.5 rounded uppercase ml-0.5 sm:ml-1 tracking-wider">
+                      {activeToken.metrics.rating}
                     </span>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-1.5 sm:gap-3">
                   <div className="text-right">
-                    <div className="flex items-baseline justify-end gap-2">
-                      <span className="text-white font-black text-sm">${priceNum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 8 })}</span>
-                      <span className={`text-[10px] font-bold ${pct >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                    <div className="flex items-baseline justify-end gap-1.5 sm:gap-2">
+                      <span className="text-slate-900 dark:text-white font-black text-xs sm:text-sm">${priceNum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 8 })}</span>
+                      <span className={`text-[9px] sm:text-[10px] font-bold ${pct >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
                         {pct >= 0 ? '↗' : '↘'} {pct}%
                       </span>
                     </div>
-                    <span className="text-[9px] text-zinc-500">INDEX PRICE</span>
+                    <span className="text-[8px] sm:text-[9px] text-slate-500 dark:text-zinc-500">{isCexToken ? `${activeToken.pair.primaryExchange || 'BINANCE'} SPOT` : 'INDEX PRICE'}</span>
                   </div>
+
+                  <button
+                    id="terminal-theme-toggle"
+                    type="button"
+                    onClick={toggleTheme}
+                    className="p-1.5 bg-slate-100 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] rounded-lg text-slate-600 dark:text-zinc-400 hover:text-amber-600 dark:hover:text-amber-400 transition"
+                    title={theme === 'dark' ? (lang === 'ar' ? 'الوضع النهاري' : 'Light Mode') : (lang === 'ar' ? 'الوضع الليلي' : 'Dark Mode')}
+                    aria-label="Toggle Theme"
+                  >
+                    {theme === 'dark' ? <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400" /> : <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-700" />}
+                  </button>
 
                   <button 
                     onClick={toggleWatchlist}
-                    className="p-1.5 bg-[#0C0E14] border border-[#1C2030] rounded-lg text-zinc-400 hover:text-amber-400 transition"
+                    className="p-1.5 bg-slate-100 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] rounded-lg text-slate-500 dark:text-zinc-400 hover:text-amber-500 dark:hover:text-amber-400 transition"
                   >
                     {watchlist.some(item => item.pair.pairAddress === activeToken.pair.pairAddress) ? (
-                      <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
+                      <Star className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-500 dark:text-amber-400 fill-amber-500 dark:fill-amber-400" />
                     ) : (
-                      <Star className="w-4 h-4" />
+                      <Star className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                     )}
                   </button>
 
-                  <button className="px-3 py-1.5 bg-[#0C0E14] border border-[#1C2030] hover:border-zinc-700 rounded-lg text-zinc-300 hover:text-white transition text-[11px] font-bold flex items-center gap-1">
-                    Track <span className="text-zinc-600 text-[9px]">↻</span>
-                  </button>
-
-                  <button className="px-3 py-1.5 bg-[#10B981]/10 hover:bg-[#10B981]/20 border border-[#10B981]/30 text-[#10B981] rounded-lg transition text-[11px] font-bold flex items-center gap-1">
-                    PumpSwap <span className="text-zinc-600 text-[9px]">↻</span>
-                  </button>
+                  {activeToken.pair.url && (
+                    <a
+                      href={activeToken.pair.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2 py-1 sm:px-3 sm:py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-700 dark:text-[#10B981] rounded-lg transition text-[10px] sm:text-[11px] font-bold flex items-center gap-1"
+                    >
+                      <span>{isCexToken ? (activeToken.pair.primaryExchange || 'Binance') : (activeToken.pair.dexId || 'DEX')}</span>
+                      <ExternalLink className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+                    </a>
+                  )}
                 </div>
               </header>
 
               {/* THREE COLUMN GRID LAYOUT */}
-              <div className="flex-1 flex flex-col lg:flex-row min-h-0 bg-[#040406] overflow-y-auto lg:overflow-hidden">
+              <div className="flex-1 flex flex-col lg:flex-row min-h-0 bg-[#F4F6FA] dark:bg-[#040406] overflow-y-auto lg:overflow-hidden">
                 
                 {/* LEFT & CENTER COMBINED COLUMN FOR CHART + TRANS LOGS */}
-                <div className="flex-1 flex flex-col min-h-0 border-r border-[#141824]">
+                <div className="flex-1 flex flex-col min-h-0 lg:border-r border-slate-200 dark:border-[#141824]">
                   
                   {/* TOP ROW: DRAWING TOOLS COLUMN + CANDLESTICK CHART CONTAINER */}
-                  <div className="flex-1 min-h-[380px] flex border-b border-[#141824] bg-[#040406]">
+                  <div className="flex-1 min-h-[260px] sm:min-h-[380px] flex border-b border-slate-200 dark:border-[#141824] bg-white dark:bg-[#040406]">
                     
                     {/* DRAWING TOOLS COLUMN */}
-                    <div className="w-11 shrink-0 border-r border-[#141824] bg-[#08090E] flex flex-col items-center py-3 space-y-4">
-                      <button className="text-zinc-400 hover:text-white transition cursor-pointer p-1" title="Crosshair">
-                        <svg viewBox="0 0 24 24" className="w-4 h-4 stroke-current fill-none" strokeWidth="2">
+                    <div className="w-8 sm:w-11 shrink-0 border-r border-slate-200 dark:border-[#141824] bg-slate-50 dark:bg-[#08090E] flex flex-col items-center py-2 sm:py-3 space-y-2.5 sm:space-y-4">
+                      <button className="text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white transition cursor-pointer p-0.5 sm:p-1" title="Crosshair">
+                        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-current fill-none" strokeWidth="2">
                           <circle cx="12" cy="12" r="10" />
                           <line x1="12" y1="2" x2="12" y2="22" />
                           <line x1="2" y1="12" x2="22" y2="12" />
                         </svg>
                       </button>
-                      <button className="text-zinc-400 hover:text-white transition cursor-pointer p-1" title="Trend Line">
-                        <svg viewBox="0 0 24 24" className="w-4 h-4 stroke-current fill-none" strokeWidth="2">
+                      <button className="text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white transition cursor-pointer p-0.5 sm:p-1" title="Trend Line">
+                        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-current fill-none" strokeWidth="2">
                           <line x1="4" y1="20" x2="20" y2="4" />
                           <circle cx="4" cy="20" r="1.5" fill="currentColor" />
                           <circle cx="20" cy="4" r="1.5" fill="currentColor" />
                         </svg>
                       </button>
-                      <button className="text-zinc-400 hover:text-white transition cursor-pointer p-1" title="Fibonacci Retracement">
-                        <svg viewBox="0 0 24 24" className="w-4 h-4 stroke-current fill-none" strokeWidth="2">
+                      <button className="text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white transition cursor-pointer p-0.5 sm:p-1" title="Fibonacci Retracement">
+                        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-current fill-none" strokeWidth="2">
                           <line x1="4" y1="6" x2="20" y2="6" />
                           <line x1="4" y1="12" x2="20" y2="12" />
                           <line x1="4" y1="18" x2="20" y2="18" />
                         </svg>
                       </button>
-                      <button className="text-zinc-400 hover:text-white transition cursor-pointer p-1" title="Brush">
-                        <svg viewBox="0 0 24 24" className="w-4 h-4 stroke-current fill-none" strokeWidth="2">
+                      <button className="text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white transition cursor-pointer p-0.5 sm:p-1" title="Brush">
+                        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-current fill-none" strokeWidth="2">
                           <path d="M12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2C6.47715 2 2 6.47715 2 12C2 13.5997 2.37562 15.1116 3.0434 16.4525C3.2209 16.8091 3.16335 17.2393 2.88456 17.5181L1.29289 19.1098C0.902369 19.5003 0.902369 20.1335 1.29289 20.524C1.68342 20.9145 2.31658 20.9145 2.70711 20.524L4.29878 18.9323C4.57757 18.6536 5.00781 18.596 5.36437 18.7735C6.70531 19.4413 8.21716 19.8169 9.8169 19.8169C11.4166 19.8169 12.9285 19.4413 14.2694 18.7735C14.626 18.596 15.0562 18.6536 15.335 18.9323L16.9267 20.524C17.3172 20.9145 17.9504 20.9145 18.3409 20.524C18.7314 20.1335 18.7314 19.5003 18.3409 19.1098L16.7492 17.5181C16.4704 17.2393 16.4129 16.8091 16.5904 16.4525C17.2582 15.1116 17.6338 13.5997 17.6338 12C17.6338 11.4361 17.587 10.883 17.497 10.3444" />
                         </svg>
                       </button>
-                      <button className="text-zinc-400 hover:text-white transition cursor-pointer p-1" title="Text Note">
-                        <span className="text-[14px] font-black leading-none">T</span>
+                      <button className="text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white transition cursor-pointer p-0.5 sm:p-1" title="Text Note">
+                        <span className="text-xs sm:text-[14px] font-black leading-none">T</span>
                       </button>
-                      <button className="text-zinc-400 hover:text-white transition cursor-pointer p-1" title="Icons">
-                        <svg viewBox="0 0 24 24" className="w-4 h-4 stroke-current fill-none" strokeWidth="2">
+                      <button className="text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white transition cursor-pointer p-0.5 sm:p-1 hidden sm:inline-flex" title="Icons">
+                        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-current fill-none" strokeWidth="2">
                           <circle cx="12" cy="12" r="10" />
                           <path d="M8 14s1.5 2 4 2 4-2 4-2" />
                           <line x1="9" y1="9" x2="9.01" y2="9" />
                           <line x1="15" y1="9" x2="15.01" y2="9" />
                         </svg>
                       </button>
-                      <button className="text-zinc-400 hover:text-white transition cursor-pointer p-1" title="Ruler / Measure">
-                        <svg viewBox="0 0 24 24" className="w-4 h-4 stroke-current fill-none" strokeWidth="2">
+                      <button className="text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white transition cursor-pointer p-0.5 sm:p-1" title="Ruler / Measure">
+                        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-current fill-none" strokeWidth="2">
                           <path d="M5 3h14M5 21h14M5 7h8M5 12h11M5 17h8" />
                         </svg>
                       </button>
-                      <button className="text-zinc-400 hover:text-white transition cursor-pointer p-1" title="Zoom In">
-                        <svg viewBox="0 0 24 24" className="w-4 h-4 stroke-current fill-none" strokeWidth="2">
+                      <button className="text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white transition cursor-pointer p-0.5 sm:p-1" title="Zoom In">
+                        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-current fill-none" strokeWidth="2">
                           <circle cx="11" cy="11" r="8" />
                           <line x1="21" y1="21" x2="16.65" y2="16.65" />
                           <line x1="11" y1="8" x2="11" y2="14" />
                           <line x1="8" y1="11" x2="14" y2="11" />
                         </svg>
                       </button>
-                      <button className="text-zinc-400 hover:text-white transition cursor-pointer p-1" title="Magnet Mode">
-                        <svg viewBox="0 0 24 24" className="w-4 h-4 stroke-current fill-none" strokeWidth="2">
+                      <button className="text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white transition cursor-pointer p-0.5 sm:p-1 hidden sm:inline-flex" title="Magnet Mode">
+                        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-current fill-none" strokeWidth="2">
                           <path d="M5 15a7 7 0 0 0 14 0V4a2 2 0 0 0-4 0v11a3 3 0 0 1-6 0V4a2 2 0 0 0-4 0z" />
                         </svg>
                       </button>
 
                       <div className="flex-1"></div>
-                      <div className="w-1.5 h-1.5 rounded-full bg-zinc-600"></div>
+                      <div className="w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-zinc-600"></div>
                     </div>
 
                     {/* INTERACTIVE CHART CANVAS CONTAINER */}
                     <div className="flex-1 flex flex-col min-h-0 relative">
                       
                       {/* CHART TIMEFRAMES HEADER & CONTROLS */}
-                      <div className="flex items-center justify-between px-4 py-2 border-b border-[#141824] bg-[#08090E] text-[10px]">
-                        <div className="flex items-center gap-1">
+                      <div className="flex items-center justify-between px-2.5 sm:px-4 py-1.5 sm:py-2 border-b border-slate-200 dark:border-[#141824] bg-slate-50 dark:bg-[#08090E] text-[9px] sm:text-[10px]">
+                        <div className="flex items-center gap-0.5 sm:gap-1">
                           {['5M', '15M', '1H', '4H', '1D'].map((tf) => (
                             <button 
                               key={tf}
                               onClick={() => setTerminalTimeframe(tf as any)}
-                              className={`px-2 py-1 rounded font-bold transition font-mono ${terminalTimeframe === tf ? 'bg-[#1C2030] text-white' : 'text-zinc-500 hover:text-zinc-300'}`}
+                              className={`px-1.5 py-0.5 sm:px-2 sm:py-1 rounded font-bold transition font-mono ${terminalTimeframe === tf ? 'bg-slate-200 dark:bg-[#1C2030] text-slate-900 dark:text-white' : 'text-slate-500 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-zinc-300'}`}
                             >
-                              {tf} <span className="text-[8px] text-zinc-600 font-normal">↻</span>
+                              {tf} <span className="text-[8px] text-slate-400 dark:text-zinc-600 font-normal hidden sm:inline">↻</span>
                             </button>
                           ))}
                         </div>
 
-                        <div className="flex items-center gap-2">
-                          <div className="flex items-center gap-1 text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 font-bold">
-                            <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-pulse"></span>
-                            <span>LIVE <span className="text-[8px] text-emerald-600 font-normal">↻</span></span>
+                        <div className="flex items-center gap-1.5 sm:gap-2">
+                          <div className="flex items-center gap-1 text-[9px] sm:text-[10px] text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 sm:px-2 rounded border border-emerald-500/25 font-bold">
+                            <span className="w-1.5 h-1.5 bg-emerald-500 dark:bg-emerald-400 rounded-full animate-pulse"></span>
+                            <span>LIVE <span className="text-[8px] text-emerald-600 font-normal hidden sm:inline">↻</span></span>
                           </div>
                         </div>
                       </div>
 
                       {/* DETAILED CANDLESTICK CANVAS */}
                       <div 
-                        className="flex-1 relative bg-[#040406] overflow-hidden cursor-crosshair"
+                        className="flex-1 relative bg-white dark:bg-[#040406] overflow-hidden cursor-crosshair"
                         onMouseMove={(e) => {
                           const rect = e.currentTarget.getBoundingClientRect();
                           const rx = e.clientX - rect.left;
@@ -2398,24 +4198,24 @@ export default function App() {
                         onMouseLeave={() => setChartHoveredPoint(null)}
                       >
                         {/* CHART OVERLAY LABEL METRIC LABELS */}
-                        <div className="absolute top-3 left-4 pointer-events-none z-10 font-mono text-[10px] space-y-1">
-                          <div className="text-zinc-400 flex items-center gap-1.5 font-bold">
-                            <span className="text-white">{symbol}/USD</span>
+                        <div className="absolute top-2 left-2.5 sm:top-3 sm:left-4 pointer-events-none z-10 font-mono text-[9px] sm:text-[10px] space-y-0.5 sm:space-y-1">
+                          <div className="text-slate-500 dark:text-zinc-400 flex items-center gap-1 sm:gap-1.5 font-bold flex-wrap">
+                            <span className="text-slate-900 dark:text-white">{symbol}/USD</span>
                             <span>·</span>
                             <span>{terminalTimeframe}</span>
                             <span>·</span>
-                            <span className="text-emerald-400">PumpSwap</span>
-                            <span>·</span>
-                            <span className="text-zinc-600">GeckoTerminal.com</span>
+                            <span className="text-emerald-600 dark:text-emerald-400">{isCexToken ? (activeToken.pair.primaryExchange || 'Binance') : (activeToken.pair.dexId || 'PumpSwap')}</span>
+                            <span className="hidden sm:inline">·</span>
+                            <span className="text-slate-400 dark:text-zinc-600 hidden sm:inline">{isCexToken ? 'Spot Market Feed' : 'DexScreener Live'}</span>
                           </div>
-                          <div className="flex items-center gap-3 text-[9px] text-zinc-500">
-                            <div>O: <span className="text-emerald-400">${formatPrice(priceNum * 0.985)}</span></div>
-                            <div>H: <span className="text-emerald-400">${formatPrice(priceNum * 1.021)}</span></div>
-                            <div>L: <span className="text-red-400">${formatPrice(priceNum * 0.978)}</span></div>
-                            <div>C: <span className="text-emerald-400">${formatPrice(priceNum)}</span></div>
+                          <div className="flex items-center gap-2 sm:gap-3 text-[8px] sm:text-[9px] text-slate-500 dark:text-zinc-500 flex-wrap">
+                            <div>O: <span className="text-emerald-600 dark:text-emerald-400">${formatPrice(priceNum * 0.985)}</span></div>
+                            <div>H: <span className="text-emerald-600 dark:text-emerald-400">${formatPrice(priceNum * 1.021)}</span></div>
+                            <div>L: <span className="text-red-600 dark:text-red-400">${formatPrice(priceNum * 0.978)}</span></div>
+                            <div>C: <span className="text-emerald-600 dark:text-emerald-400">${formatPrice(priceNum)}</span></div>
                           </div>
-                          <div className="text-[9px] text-zinc-600">
-                            Volume SMA (15) <span className="text-emerald-500/80">15.497K</span>
+                          <div className="text-[8px] sm:text-[9px] text-slate-400 dark:text-zinc-600 hidden sm:block">
+                            Volume SMA (15) <span className="text-emerald-600 dark:text-emerald-500/80">15.497K</span>
                           </div>
                         </div>
 
@@ -2431,7 +4231,7 @@ export default function App() {
                                   y1={y} 
                                   x2={chartWidth - paddingRight} 
                                   y2={y} 
-                                  stroke="#141824" 
+                                  stroke={svgGridColor}
                                   strokeDasharray="4 4" 
                                   strokeWidth="1" 
                                 />
@@ -2439,7 +4239,7 @@ export default function App() {
                                 <text 
                                   x={chartWidth - paddingRight + 8} 
                                   y={y + 3} 
-                                  fill="#4A5568" 
+                                  fill={svgAxisColor}
                                   fontSize="9" 
                                   fontFamily="monospace"
                                 >
@@ -2459,7 +4259,7 @@ export default function App() {
                                 y1={paddingTop} 
                                 x2={x} 
                                 y2={chartHeight - paddingBottom} 
-                                stroke="#141824" 
+                                stroke={svgGridColor}
                                 strokeDasharray="6 6" 
                                 strokeWidth="0.5" 
                               />
@@ -2504,7 +4304,7 @@ export default function App() {
                                   width={w} 
                                   height={bodyHeight} 
                                   fill={color} 
-                                  rx="1"
+                                  rx="1" 
                                 />
                                 {/* Underlay Volume Bar */}
                                 <rect 
@@ -2513,8 +4313,8 @@ export default function App() {
                                   width={w} 
                                   height={volHeight} 
                                   fill={color} 
-                                  fillOpacity="0.18"
-                                  rx="0.5"
+                                  fillOpacity="0.18" 
+                                  rx="0.5" 
                                 />
                               </g>
                             );
@@ -2532,20 +4332,20 @@ export default function App() {
                                   y2={currentY} 
                                   stroke="#10B981" 
                                   strokeWidth="1" 
-                                  strokeDasharray="2 2"
+                                  strokeDasharray="2 2" 
                                 />
                                 <rect 
                                   x={chartWidth - paddingRight + 2} 
                                   y={currentY - 7} 
                                   width={84} 
                                   height={15} 
-                                  fill="#10B981" 
+                                  fill={svgTagBg}
                                   rx="2" 
                                 />
                                 <text 
                                   x={chartWidth - paddingRight + 8} 
                                   y={currentY + 3} 
-                                  fill="#000000" 
+                                  fill={svgTagText}
                                   fontSize="8.5" 
                                   fontWeight="bold" 
                                   fontFamily="monospace"
@@ -2577,7 +4377,7 @@ export default function App() {
                                   y1={paddingTop} 
                                   x2={hx} 
                                   y2={chartHeight - paddingBottom} 
-                                  stroke="#4A5568" 
+                                  stroke={svgAxisColor}
                                   strokeWidth="0.8" 
                                   strokeDasharray="3 3" 
                                 />
@@ -2587,7 +4387,7 @@ export default function App() {
                                   y1={hy} 
                                   x2={chartWidth - paddingRight} 
                                   y2={hy} 
-                                  stroke="#4A5568" 
+                                  stroke={svgAxisColor}
                                   strokeWidth="0.8" 
                                   strokeDasharray="3 3" 
                                 />
@@ -2598,15 +4398,15 @@ export default function App() {
                                   y={hy - 8} 
                                   width={84} 
                                   height={16} 
-                                  fill="#1C2030" 
+                                  fill={svgCrossBoxBg}
                                   rx="2" 
-                                  stroke="#4A5568"
-                                  strokeWidth="0.5"
+                                  stroke={svgCrossBoxStroke}
+                                  strokeWidth="0.5" 
                                 />
                                 <text 
                                   x={chartWidth - paddingRight + 8} 
                                   y={hy + 3} 
-                                  fill="#FFFFFF" 
+                                  fill={svgCrossBoxText}
                                   fontSize="8" 
                                   fontFamily="monospace"
                                 >
@@ -2619,13 +4419,15 @@ export default function App() {
                                   y={chartHeight - paddingBottom + 2} 
                                   width={44} 
                                   height={13} 
-                                  fill="#1C2030" 
+                                  fill={svgCrossBoxBg}
+                                  stroke={svgCrossBoxStroke}
+                                  strokeWidth="0.5"
                                   rx="2" 
                                 />
                                 <text 
                                   x={hx} 
                                   y={chartHeight - paddingBottom + 11} 
-                                  fill="#FFFFFF" 
+                                  fill={svgCrossBoxText}
                                   fontSize="7.5" 
                                   fontFamily="monospace" 
                                   textAnchor="middle"
@@ -2639,86 +4441,86 @@ export default function App() {
                       </div>
 
                       {/* CHART SUBFOOTER INFO ROWS */}
-                      <div className="flex items-center justify-between px-4 py-1.5 border-t border-[#141824] bg-[#08090E] text-[10px] font-mono text-zinc-500">
-                        <div className="flex items-center gap-3">
+                      <div className="flex items-center justify-between px-2.5 sm:px-4 py-1 sm:py-1.5 border-t border-slate-200 dark:border-[#141824] bg-slate-50 dark:bg-[#08090E] text-[9px] sm:text-[10px] font-mono text-slate-500 dark:text-zinc-500">
+                        <div className="flex items-center gap-2 sm:gap-3">
                           {['5y', '1y', '6m', '3m', '1m', '5d', '1d'].map((rg) => (
-                            <button key={rg} className="hover:text-white transition font-mono border-0 bg-transparent p-0 cursor-pointer">{rg}</button>
+                            <button key={rg} className="hover:text-slate-900 dark:hover:text-white transition font-mono border-0 bg-transparent p-0 cursor-pointer">{rg}</button>
                           ))}
                         </div>
-                        <div className="text-zinc-400 font-bold">
+                        <div className="text-slate-600 dark:text-zinc-400 font-bold hidden sm:block">
                           {terminalClock}
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5 sm:gap-2">
                           <span>%</span>
                           <span>log</span>
-                          <span className="text-emerald-400 font-bold">auto</span>
+                          <span className="text-emerald-600 dark:text-emerald-400 font-bold">auto</span>
                         </div>
                       </div>
                     </div>
                   </div>
 
                   {/* BOTTOM ROW: TRANS HISTORY / HOLDERS TABS + LIVE LOG TABLE */}
-                  <div className="flex-1 flex flex-col min-h-[250px] bg-[#040406] overflow-y-auto">
+                  <div className="flex-1 flex flex-col min-h-[200px] sm:min-h-[250px] bg-white dark:bg-[#040406] overflow-y-auto">
                     
                     {/* TABS HEADER BAR */}
-                    <div className="flex items-center justify-between border-b border-[#141824] bg-[#08090E] px-4 shrink-0 h-10">
-                      <div className="flex gap-4 h-full items-center">
+                    <div className="flex items-center justify-between border-b border-slate-200 dark:border-[#141824] bg-slate-50 dark:bg-[#08090E] px-2.5 sm:px-4 shrink-0 h-9 sm:h-10 overflow-x-auto scrollbar-none gap-2">
+                      <div className="flex gap-2.5 sm:gap-4 h-full items-center shrink-0">
                         {['history', 'liquidity', 'holders', 'traders'].map((tab) => {
                           const label = tab === 'history' ? 'Trading History' : tab === 'liquidity' ? 'Liquidity' : tab === 'holders' ? `Holders (${holdersCount})` : 'Traders';
                           return (
                             <button
                               key={tab}
                               onClick={() => setTerminalActiveTab(tab as any)}
-                              className={`h-full px-1 border-b-2 font-bold transition flex items-center gap-1 bg-transparent border-0 cursor-pointer ${terminalActiveTab === tab ? 'border-emerald-400 text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'}`}
+                              className={`h-full px-1 border-b-2 text-[10px] sm:text-xs font-bold transition flex items-center gap-1 bg-transparent border-0 cursor-pointer shrink-0 ${terminalActiveTab === tab ? 'border-emerald-500 dark:border-emerald-400 text-slate-900 dark:text-white' : 'border-transparent text-slate-500 dark:text-zinc-500 hover:text-slate-800 dark:hover:text-zinc-300'}`}
                             >
                               <span>{label}</span>
-                              <span className="text-zinc-600 text-[8px]">↻</span>
+                              <span className="text-slate-400 dark:text-zinc-600 text-[8px] hidden sm:inline">↻</span>
                             </button>
                           );
                         })}
                       </div>
 
-                      <div className="flex items-center gap-3">
-                        <button className="flex items-center gap-1.5 px-2 py-1 rounded bg-[#0C0E14] border border-[#1C2030] hover:text-white transition text-[10px] font-bold text-zinc-400">
+                      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                        <button className="hidden sm:flex items-center gap-1.5 px-2 py-1 rounded bg-white dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] hover:text-slate-900 dark:hover:text-white transition text-[10px] font-bold text-slate-600 dark:text-zinc-400">
                           <span className="w-1.5 h-1.5 bg-[#10B981] rounded-full"></span>
-                          Bubble Map <span className="text-zinc-600 text-[8px]">↻</span>
+                          Bubble Map <span className="text-slate-400 dark:text-zinc-600 text-[8px]">↻</span>
                         </button>
-                        <div className="flex items-center gap-1 text-[10px] text-zinc-500 font-bold">
-                          <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-pulse"></span>
-                          <span>Live <span className="text-zinc-600 text-[8px]">↻</span></span>
+                        <div className="flex items-center gap-1 text-[9px] sm:text-[10px] text-slate-500 dark:text-zinc-500 font-bold">
+                          <span className="w-1.5 h-1.5 bg-emerald-500 dark:bg-emerald-400 rounded-full animate-pulse"></span>
+                          <span>Live <span className="text-slate-400 dark:text-zinc-600 text-[8px] hidden sm:inline">↻</span></span>
                         </div>
                       </div>
                     </div>
 
                     {/* SUB FILTERS CAROUSEL BAR */}
-                    <div className="flex items-center gap-1 px-4 py-2 border-b border-[#141824]/60 bg-[#06070B] overflow-x-auto shrink-0 scrollbar-none">
+                    <div className="flex items-center gap-1 px-2.5 sm:px-4 py-1.5 sm:py-2 border-b border-slate-200/80 dark:border-[#141824]/60 bg-[#F8FAFC] dark:bg-[#06070B] overflow-x-auto shrink-0 scrollbar-none">
                       {['All', 'KOLs', 'Smart Money', 'Top Holders', 'Dev', 'Insiders', 'Snipers', 'Bundlers'].map((sub) => (
                         <button
                           key={sub}
                           onClick={() => setTerminalSubFilter(sub as any)}
-                          className={`px-2.5 py-1 rounded-md text-[10px] font-bold font-mono transition shrink-0 bg-transparent border-0 cursor-pointer ${
+                          className={`px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md text-[9px] sm:text-[10px] font-bold font-mono transition shrink-0 cursor-pointer ${
                             terminalSubFilter === sub 
-                              ? 'bg-[#1C2030] text-white border border-[#1C2030]/50' 
-                              : 'text-zinc-500 hover:text-zinc-300'
+                              ? 'bg-slate-200 dark:bg-[#1C2030] text-slate-900 dark:text-white border border-slate-300 dark:border-[#1C2030]/50' 
+                              : 'bg-transparent border-0 text-slate-500 dark:text-zinc-500 hover:text-slate-800 dark:hover:text-zinc-300'
                           }`}
                         >
-                          {sub} <span className="text-zinc-600 text-[8px]">↻</span>
+                          {sub} <span className="text-slate-400 dark:text-zinc-600 text-[8px] hidden sm:inline">↻</span>
                         </button>
                       ))}
                     </div>
 
                     {/* DYNAMIC LOG TABLE CONTENT */}
-                    <div className="flex-1 overflow-y-auto">
+                    <div className="flex-1 overflow-y-auto overflow-x-auto">
                       {terminalActiveTab === 'history' ? (
-                        <table className="w-full text-start border-collapse font-mono text-[10.5px]">
+                        <table className="w-full text-start border-collapse font-mono text-[10px] sm:text-[10.5px]">
                           <thead>
-                            <tr className="border-b border-[#141824] text-zinc-500 bg-[#08090E]/40">
-                              <th className="py-2.5 px-4 font-bold">Time</th>
-                              <th className="py-2.5 px-4 font-bold">Type</th>
-                              <th className="py-2.5 px-4 font-bold text-right">Amount</th>
-                              <th className="py-2.5 px-4 font-bold text-right">Value USD</th>
-                              <th className="py-2.5 px-4 font-bold text-right">Price</th>
-                              <th className="py-2.5 px-4 font-bold text-right">Wallet Address</th>
+                            <tr className="border-b border-slate-200 dark:border-[#141824] text-slate-500 dark:text-zinc-500 bg-slate-50 dark:bg-[#08090E]/40">
+                              <th className="py-2 px-2.5 sm:py-2.5 sm:px-4 font-bold">Time</th>
+                              <th className="py-2 px-2.5 sm:py-2.5 sm:px-4 font-bold">Type</th>
+                              <th className="py-2 px-2.5 sm:py-2.5 sm:px-4 font-bold text-right">Amount</th>
+                              <th className="py-2 px-2.5 sm:py-2.5 sm:px-4 font-bold text-right">Value USD</th>
+                              <th className="py-2 px-2.5 sm:py-2.5 sm:px-4 font-bold text-right hidden sm:table-cell">Price</th>
+                              <th className="py-2 px-2.5 sm:py-2.5 sm:px-4 font-bold text-right">Wallet</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -2727,26 +4529,26 @@ export default function App() {
                               return (
                                 <tr 
                                   key={trade.id} 
-                                  className={`border-b border-[#141824]/30 hover:bg-[#141824]/10 transition duration-300 ${
+                                  className={`border-b border-slate-200/70 dark:border-[#141824]/30 hover:bg-slate-50 dark:hover:bg-[#141824]/10 transition duration-300 ${
                                     trade.isNew ? (isBuy ? 'bg-emerald-500/5' : 'bg-red-500/5') : ''
                                   }`}
                                 >
-                                  <td className="py-2.5 px-4 text-zinc-500 font-medium">{trade.time}</td>
-                                  <td className="py-2.5 px-4 font-bold">
-                                    <span className={`px-1.5 py-0.5 rounded text-[9px] ${
-                                      isBuy ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'
+                                  <td className="py-1.5 px-2.5 sm:py-2.5 sm:px-4 text-slate-500 dark:text-zinc-500 font-medium">{trade.time}</td>
+                                  <td className="py-1.5 px-2.5 sm:py-2.5 sm:px-4 font-bold">
+                                    <span className={`px-1.5 py-0.5 rounded text-[8px] sm:text-[9px] ${
+                                      isBuy ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-red-500/10 text-red-700 dark:text-red-400'
                                     }`}>
                                       {trade.type}
                                     </span>
                                   </td>
-                                  <td className={`py-2.5 px-4 text-right font-bold ${isBuy ? 'text-emerald-400/95' : 'text-zinc-400'}`}>
+                                  <td className={`py-1.5 px-2.5 sm:py-2.5 sm:px-4 text-right font-bold ${isBuy ? 'text-emerald-600 dark:text-emerald-400/95' : 'text-slate-600 dark:text-zinc-400'}`}>
                                     {trade.amount}
                                   </td>
-                                  <td className="py-2.5 px-4 text-right text-zinc-300 font-extrabold">{trade.value}</td>
-                                  <td className="py-2.5 px-4 text-right text-zinc-400 font-medium">{trade.price}</td>
-                                  <td className="py-2.5 px-4 text-right">
-                                    <div className="flex items-center justify-end gap-1.5">
-                                      <span className={`w-3.5 h-3.5 rounded-full flex items-center justify-center text-[7.5px] font-black text-black ${
+                                  <td className="py-1.5 px-2.5 sm:py-2.5 sm:px-4 text-right text-slate-800 dark:text-zinc-300 font-extrabold">{trade.value}</td>
+                                  <td className="py-1.5 px-2.5 sm:py-2.5 sm:px-4 text-right text-slate-600 dark:text-zinc-400 font-medium hidden sm:table-cell">{trade.price}</td>
+                                  <td className="py-1.5 px-2.5 sm:py-2.5 sm:px-4 text-right">
+                                    <div className="flex items-center justify-end gap-1 sm:gap-1.5">
+                                      <span className={`w-3 h-3 sm:w-3.5 sm:h-3.5 rounded-full flex items-center justify-center text-[7px] sm:text-[7.5px] font-black text-black ${
                                         trade.walletPrefix === 'J' ? 'bg-[#10B981]' : 
                                         trade.walletPrefix === '8' ? 'bg-[#F59E0B]' :
                                         trade.walletPrefix === 'F' ? 'bg-[#3B82F6]' : 
@@ -2754,8 +4556,8 @@ export default function App() {
                                       }`}>
                                         {trade.walletPrefix}
                                       </span>
-                                      <span className="text-zinc-400 font-bold">{trade.wallet}</span>
-                                      <span className="text-zinc-600 text-[8px]">↻</span>
+                                      <span className="text-slate-600 dark:text-zinc-400 font-bold">{trade.wallet}</span>
+                                      <span className="text-slate-400 dark:text-zinc-600 text-[8px] hidden sm:inline">↻</span>
                                     </div>
                                   </td>
                                 </tr>
@@ -2764,10 +4566,10 @@ export default function App() {
                           </tbody>
                         </table>
                       ) : (
-                        <div className="flex flex-col items-center justify-center py-16 text-zinc-500 gap-2 font-mono">
-                          <Activity className="w-8 h-8 text-zinc-700 animate-pulse" />
-                          <p className="text-[11px]">Syncing live {terminalActiveTab} ledger database pool...</p>
-                          <span className="text-[9px] text-zinc-600 font-normal">↻ Processing live smart contracts</span>
+                        <div className="flex flex-col items-center justify-center py-10 sm:py-16 text-slate-500 dark:text-zinc-500 gap-2 font-mono">
+                          <Activity className="w-6 h-6 sm:w-8 sm:h-8 text-slate-400 dark:text-zinc-700 animate-pulse" />
+                          <p className="text-[10px] sm:text-[11px]">Syncing live {terminalActiveTab} ledger database pool...</p>
+                          <span className="text-[9px] text-slate-400 dark:text-zinc-600 font-normal">↻ Processing live smart contracts</span>
                         </div>
                       )}
                     </div>
@@ -2775,40 +4577,40 @@ export default function App() {
                 </div>
 
                 {/* RIGHT OVERVIEW STATS PANEL */}
-                <div className="w-full lg:w-[340px] shrink-0 bg-[#08090E] p-4 flex flex-col space-y-4 overflow-y-auto min-h-0">
+                <div className="w-full lg:w-[340px] shrink-0 bg-white dark:bg-[#08090E] p-3 sm:p-4 flex flex-col space-y-3 sm:space-y-4 lg:overflow-y-auto min-h-0 border-t lg:border-t-0 border-slate-200 dark:border-[#141824]">
                   
                   {/* TITLE ELEMENT */}
-                  <div className="flex justify-between items-center pb-2 border-b border-[#141824]">
-                    <span className="text-xs font-bold text-white uppercase tracking-wider font-mono">Overview <span className="text-zinc-600 text-[9px] font-normal">↻</span></span>
+                  <div className="flex justify-between items-center pb-1.5 sm:pb-2 border-b border-slate-200 dark:border-[#141824]">
+                    <span className="text-[11px] sm:text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider font-mono">Overview <span className="text-slate-400 dark:text-zinc-600 text-[9px] font-normal">↻</span></span>
                   </div>
 
                   {/* HIGH-FIDELITY AI SCORE GAUGE CARD */}
-                  <div className="bg-[#0C0E14] border border-[#1C2030] rounded-xl p-5 flex flex-col items-center shadow-lg">
-                    <div className="flex items-center gap-1.5 text-[10px] font-bold text-emerald-400 font-mono mb-4">
-                      <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-pulse"></span>
-                      <span>AI SCORE <span className="text-zinc-600 text-[8px] font-normal">↻</span></span>
+                  <div className="bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] rounded-xl p-3.5 sm:p-5 flex flex-col items-center shadow-xs dark:shadow-lg">
+                    <div className="flex items-center gap-1.5 text-[9px] sm:text-[10px] font-bold text-emerald-600 dark:text-emerald-400 font-mono mb-3 sm:mb-4">
+                      <span className="w-1.5 h-1.5 bg-emerald-500 dark:bg-emerald-400 rounded-full animate-pulse"></span>
+                      <span>AI SCORE <span className="text-slate-400 dark:text-zinc-600 text-[8px] font-normal">↻</span></span>
                     </div>
 
-                    <div className="relative w-28 h-28 flex items-center justify-center">
-                      <svg className="absolute w-full h-full transform -rotate-90">
-                        <circle cx="56" cy="56" r="46" className="stroke-[#1C2030]" strokeWidth="7" fill="transparent" />
+                    <div className="relative w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center">
+                      <svg viewBox="0 0 112 112" className="absolute w-full h-full transform -rotate-90">
+                        <circle cx="56" cy="56" r="46" className="stroke-slate-200 dark:stroke-[#1C2030]" strokeWidth="7" fill="transparent" />
                         <circle cx="56" cy="56" r="46" className={`transition-all duration-1000 ${
-                          activeToken.metrics.score >= 75 ? 'stroke-emerald-400' : activeToken.metrics.score >= 45 ? 'stroke-yellow-400' : 'stroke-red-400'
+                          activeToken.metrics.score >= 75 ? 'stroke-emerald-500 dark:stroke-emerald-400' : activeToken.metrics.score >= 45 ? 'stroke-amber-500 dark:stroke-yellow-400' : 'stroke-red-500 dark:stroke-red-400'
                         }`} strokeWidth="7" strokeDasharray={2 * Math.PI * 46} strokeDashoffset={2 * Math.PI * 46 * (1 - activeToken.metrics.score / 100)} fill="transparent" strokeLinecap="round" />
                       </svg>
                       <div className="text-center z-10 font-mono">
-                        <span className="text-2xl font-bold text-white block leading-none">{activeToken.metrics.score}</span>
-                        <span className="text-[8px] text-zinc-500 uppercase">/ 100</span>
+                        <span className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white block leading-none">{activeToken.metrics.score}</span>
+                        <span className="text-[8px] text-slate-500 dark:text-zinc-500 uppercase">/ 100</span>
                       </div>
                     </div>
 
-                    <p className="mt-4 text-[10.5px] leading-relaxed text-zinc-400 text-center font-mono">
+                    <p className="mt-3 sm:mt-4 text-[10px] sm:text-[10.5px] leading-relaxed text-slate-600 dark:text-zinc-400 text-center font-mono">
                       {getDynamicAiSummary()}
                     </p>
 
                     <button 
                       onClick={generateAiReport} 
-                      className="text-zinc-500 hover:text-white transition flex items-center gap-1.5 mt-4 text-[9px] font-mono border-0 bg-transparent cursor-pointer"
+                      className="text-slate-500 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-white transition flex items-center gap-1.5 mt-3 sm:mt-4 text-[9px] font-mono border-0 bg-transparent cursor-pointer"
                     >
                       <RefreshCw className={`w-3 h-3 ${isGeneratingAi ? 'animate-spin' : ''}`} />
                       <span>Retry</span>
@@ -2816,62 +4618,165 @@ export default function App() {
                   </div>
 
                   {/* BENTO GRID FOUR CORE METRIC BLOCKS */}
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-2 sm:gap-3">
                     
-                    <div className="bg-[#0C0E14] border border-[#1C2030] rounded-xl p-3 font-mono">
-                      <div className="flex justify-between text-[9px] text-zinc-500 uppercase font-bold mb-1.5">
+                    <div className="bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] rounded-xl p-2.5 sm:p-3 font-mono">
+                      <div className="flex justify-between text-[8px] sm:text-[9px] text-slate-500 dark:text-zinc-500 uppercase font-bold mb-1 sm:mb-1.5">
                         <span>MARKET CAP</span>
-                        <span className="text-zinc-600">↻</span>
+                        <span className="text-slate-400 dark:text-zinc-600">↻</span>
                       </div>
-                      <span className="text-sm font-black text-white">{formatVal(mcapValue)}</span>
+                      <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">{formatVal(mcapValue)}</span>
                     </div>
 
-                    <div className="bg-[#0C0E14] border border-[#1C2030] rounded-xl p-3 font-mono">
-                      <div className="flex justify-between text-[9px] text-zinc-500 uppercase font-bold mb-1.5">
+                    <div className="bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] rounded-xl p-2.5 sm:p-3 font-mono">
+                      <div className="flex justify-between text-[8px] sm:text-[9px] text-slate-500 dark:text-zinc-500 uppercase font-bold mb-1 sm:mb-1.5">
                         <span>VOLUME 24H</span>
-                        <span className="text-zinc-600">↻</span>
+                        <span className="text-slate-400 dark:text-zinc-600">↻</span>
                       </div>
-                      <span className="text-sm font-black text-white">{formatVal(volume24h)}</span>
+                      <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">{formatVal(volume24h)}</span>
                     </div>
 
-                    <div className="bg-[#0C0E14] border border-[#1C2030] rounded-xl p-3 font-mono">
-                      <div className="flex justify-between text-[9px] text-zinc-500 uppercase font-bold mb-1.5">
+                    <div className="bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] rounded-xl p-2.5 sm:p-3 font-mono">
+                      <div className="flex justify-between text-[8px] sm:text-[9px] text-slate-500 dark:text-zinc-500 uppercase font-bold mb-1 sm:mb-1.5">
                         <span>LIQUIDITY</span>
-                        <span className="text-zinc-600">↻</span>
+                        <span className="text-slate-400 dark:text-zinc-600">↻</span>
                       </div>
-                      <span className="text-sm font-black text-white">{formatVal(liquidityUsd)}</span>
+                      <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">{formatVal(liquidityUsd)}</span>
                     </div>
 
-                    <div className="bg-[#0C0E14] border border-[#1C2030] rounded-xl p-3 font-mono">
-                      <div className="flex justify-between text-[9px] text-zinc-500 uppercase font-bold mb-1.5">
+                    <div className="bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] rounded-xl p-2.5 sm:p-3 font-mono">
+                      <div className="flex justify-between text-[8px] sm:text-[9px] text-slate-500 dark:text-zinc-500 uppercase font-bold mb-1 sm:mb-1.5">
                         <span>HOLDERS</span>
-                        <span className="text-zinc-600">↻</span>
+                        <span className="text-slate-400 dark:text-zinc-600">↻</span>
                       </div>
-                      <span className="text-sm font-black text-white">{holdersCount}</span>
+                      <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">{holdersCount}</span>
                     </div>
 
                   </div>
 
+                  {/* CUSTOM PRICE THRESHOLD ALERT CARD */}
+                  <div className="bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] rounded-xl p-3 sm:p-4 space-y-2.5 sm:space-y-3 font-mono text-[11px] sm:text-xs">
+                    <div className="flex justify-between items-center border-b border-slate-200 dark:border-[#141824] pb-1.5 sm:pb-2">
+                      <span className="text-[10px] sm:text-[11px] font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
+                        <BellRing className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-600 dark:text-emerald-400" />
+                        {isRTL ? 'تنبيه السعر المستهدف' : 'PRICE THRESHOLD ALERT'}
+                      </span>
+                      <span className="text-[9px] text-slate-500 dark:text-zinc-500">
+                        {priceAlerts.filter(a => a.pairAddress === activeToken.pair.pairAddress && a.status === 'active').length} {isRTL ? 'نشط' : 'active'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setDrawerAlertCondition('above')}
+                        className={`py-1 sm:py-1.5 rounded-lg text-[9.5px] sm:text-[10px] font-bold border transition ${
+                          drawerAlertCondition === 'above'
+                            ? 'bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border-emerald-500/40'
+                            : 'bg-white dark:bg-[#08090E] text-slate-600 dark:text-zinc-400 border-slate-200 dark:border-[#1C2030]'
+                        }`}
+                      >
+                        {isRTL ? '▲ فوق السعر' : '▲ Above'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDrawerAlertCondition('below')}
+                        className={`py-1 sm:py-1.5 rounded-lg text-[9.5px] sm:text-[10px] font-bold border transition ${
+                          drawerAlertCondition === 'below'
+                            ? 'bg-red-500/15 dark:bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/40'
+                            : 'bg-white dark:bg-[#08090E] text-slate-600 dark:text-zinc-400 border-slate-200 dark:border-[#1C2030]'
+                        }`}
+                      >
+                        {isRTL ? '▼ تحت السعر' : '▼ Below'}
+                      </button>
+                    </div>
+
+                    <div className="flex gap-1.5">
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        placeholder={formatPrice(priceNum)}
+                        value={drawerAlertTarget}
+                        onChange={(e) => setDrawerAlertTarget(e.target.value)}
+                        className="flex-1 min-w-0 bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#1C2030] rounded-lg px-2 py-1.5 sm:px-2.5 sm:py-2 text-[11px] sm:text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500/50"
+                      />
+                      <button
+                        type="button"
+                        disabled={isSavingAlert}
+                        onClick={async () => {
+                          const targetVal = parseFloat(drawerAlertTarget);
+                          const ok = await createPriceAlert({
+                            pairAddress: activeToken.pair.pairAddress,
+                            tokenAddress: activeToken.pair.baseToken.address,
+                            symbol: symbol,
+                            name: name,
+                            chainId: chainId,
+                            targetPrice: targetVal,
+                            initialPrice: priceNum,
+                            condition: drawerAlertCondition,
+                          });
+                          if (ok) setDrawerAlertTarget('');
+                        }}
+                        className="px-2.5 py-1.5 sm:px-3 sm:py-2 bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 disabled:bg-slate-300 dark:disabled:bg-zinc-800 text-white dark:text-black font-bold rounded-lg text-[10px] transition shrink-0"
+                      >
+                        {isSavingAlert ? '...' : (isRTL ? 'حفظ' : 'Set')}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {[-0.05, 0.05, 0.1, 0.25].map((delta) => (
+                        <button
+                          key={delta}
+                          type="button"
+                          onClick={() => {
+                            const nextP = priceNum * (1 + delta);
+                            setDrawerAlertCondition(delta >= 0 ? 'above' : 'below');
+                            setDrawerAlertTarget(nextP < 0.01 ? nextP.toFixed(6) : nextP.toFixed(nextP >= 1 ? 2 : 5));
+                          }}
+                          className="px-1.5 py-0.5 rounded bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#1C2030] hover:border-emerald-500/40 text-[9px] text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white transition"
+                        >
+                          {delta > 0 ? `+${delta * 100}%` : `${delta * 100}%`}
+                        </button>
+                      ))}
+                    </div>
+
+                    {priceAlerts.filter(a => a.pairAddress === activeToken.pair.pairAddress && a.status === 'active').map(alert => (
+                      <div key={alert.id} className="flex items-center justify-between bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#1C2030] rounded-lg px-2.5 py-1.5 text-[10px]">
+                        <span className={alert.condition === 'above' ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}>
+                          {alert.condition === 'above' ? '≥' : '≤'} ${alert.targetPrice < 0.01 ? alert.targetPrice.toFixed(6) : alert.targetPrice}
+                        </span>
+                        <button
+                          onClick={() => deletePriceAlert(alert.id)}
+                          className="text-slate-500 dark:text-zinc-500 hover:text-red-600 dark:hover:text-red-400 transition"
+                          title="Delete Alert"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
                   {/* ADVANCED TECHNICAL INDICATORS & CREDIBILITY CARD */}
-                  <div className="bg-[#0C0E14] border border-[#1C2030] rounded-xl p-4 space-y-3 font-mono text-xs">
-                    <div className="flex justify-between items-center border-b border-[#141824] pb-2">
-                      <span className="text-[11px] font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
-                        <Activity className="w-3.5 h-3.5 text-emerald-400" />
+                  <div className="bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] rounded-xl p-3 sm:p-4 space-y-2.5 sm:space-y-3 font-mono text-[11px] sm:text-xs">
+                    <div className="flex justify-between items-center border-b border-slate-200 dark:border-[#141824] pb-1.5 sm:pb-2">
+                      <span className="text-[10px] sm:text-[11px] font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
+                        <Activity className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-600 dark:text-emerald-400" />
                         {isRTL ? 'المؤشرات الفنية والزخم' : 'TECHNICAL INDICATORS'}
                       </span>
-                      <span className="text-[9px] text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20 font-bold">LIVE</span>
+                      <span className="text-[8px] sm:text-[9px] text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/25 font-bold">LIVE</span>
                     </div>
 
                     {/* RSI 14 */}
-                    <div className="flex justify-between items-center py-1">
-                      <span className="text-zinc-400 text-[11px]">{isRTL ? 'مؤشر القوة النسبية (RSI 14)' : 'RSI (14 Period)'}</span>
-                      <div className="flex items-center gap-2">
-                        <span className="text-white font-black">{rsiVal}</span>
-                        <span className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded ${
-                          rsiVal >= 75 ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30' :
-                          rsiVal >= 55 ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' :
-                          rsiVal <= 32 ? 'bg-blue-500/15 text-blue-400 border border-blue-500/30' :
-                          'bg-zinc-800 text-zinc-300'
+                    <div className="flex justify-between items-center py-0.5 sm:py-1">
+                      <span className="text-slate-600 dark:text-zinc-400 text-[10px] sm:text-[11px]">{isRTL ? 'مؤشر القوة النسبية (RSI 14)' : 'RSI (14 Period)'}</span>
+                      <div className="flex items-center gap-1.5 sm:gap-2">
+                        <span className="text-slate-900 dark:text-white font-black">{rsiVal}</span>
+                        <span className={`text-[8px] sm:text-[9px] font-extrabold px-1.5 py-0.5 rounded ${
+                          rsiVal >= 75 ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30' :
+                          rsiVal >= 55 ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30' :
+                          rsiVal <= 32 ? 'bg-blue-500/15 text-blue-700 dark:text-blue-400 border border-blue-500/30' :
+                          'bg-slate-200 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300'
                         }`}>
                           {rsiStatus}
                         </span>
@@ -2879,68 +4784,68 @@ export default function App() {
                     </div>
 
                     {/* MACD SIGNAL */}
-                    <div className="flex justify-between items-center py-1 border-t border-[#141824]/60">
-                      <span className="text-zinc-400 text-[11px]">{isRTL ? 'مؤشر ماكد (MACD)' : 'MACD Signal'}</span>
-                      <span className={`text-[10px] font-bold ${macdState.includes('▲') ? 'text-emerald-400' : macdState.includes('▼') ? 'text-red-400' : 'text-amber-400'}`}>
+                    <div className="flex justify-between items-center py-0.5 sm:py-1 border-t border-slate-200/70 dark:border-[#141824]/60">
+                      <span className="text-slate-600 dark:text-zinc-400 text-[10px] sm:text-[11px]">{isRTL ? 'مؤشر ماكد (MACD)' : 'MACD Signal'}</span>
+                      <span className={`text-[9.5px] sm:text-[10px] font-bold ${macdState.includes('▲') ? 'text-emerald-600 dark:text-emerald-400' : macdState.includes('▼') ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400'}`}>
                         {macdState}
                       </span>
                     </div>
 
                     {/* VOLUME SPIKE RATIO */}
-                    <div className="flex justify-between items-center py-1 border-t border-[#141824]/60">
-                      <span className="text-zinc-400 text-[11px]">{isRTL ? 'معدل اندفاع السيولة (5m/1h)' : 'Volume Spike Ratio'}</span>
+                    <div className="flex justify-between items-center py-0.5 sm:py-1 border-t border-slate-200/70 dark:border-[#141824]/60">
+                      <span className="text-slate-600 dark:text-zinc-400 text-[10px] sm:text-[11px]">{isRTL ? 'معدل اندفاع السيولة (5m/1h)' : 'Volume Spike Ratio'}</span>
                       <div className="flex items-center gap-1">
-                        <span className="text-emerald-400 font-extrabold">{volSpikeRatio}x</span>
-                        <span className="text-[9px] text-zinc-500">{isRTL ? 'مقابل متوسط الساعة' : 'vs 1h avg'}</span>
+                        <span className="text-emerald-600 dark:text-emerald-400 font-extrabold">{volSpikeRatio}x</span>
+                        <span className="text-[8px] sm:text-[9px] text-slate-500 dark:text-zinc-500">{isRTL ? 'مقابل متوسط الساعة' : 'vs 1h avg'}</span>
                       </div>
                     </div>
 
                     {/* BUY PRESSURE PERCENT */}
-                    <div className="flex justify-between items-center py-1 border-t border-[#141824]/60">
-                      <span className="text-zinc-400 text-[11px]">{isRTL ? 'نسبة عمليات الشراء (1h)' : 'Buy Pressure (1h)'}</span>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-emerald-400 font-bold">{buyRatioPct}% {isRTL ? 'شراء' : 'Buys'}</span>
-                        <span className="text-[9px] text-zinc-500">({buys1h}/{sells1h})</span>
+                    <div className="flex justify-between items-center py-0.5 sm:py-1 border-t border-slate-200/70 dark:border-[#141824]/60">
+                      <span className="text-slate-600 dark:text-zinc-400 text-[10px] sm:text-[11px]">{isRTL ? 'نسبة عمليات الشراء (1h)' : 'Buy Pressure (1h)'}</span>
+                      <div className="flex items-center gap-1 sm:gap-1.5">
+                        <span className="text-emerald-600 dark:text-emerald-400 font-bold">{buyRatioPct}% {isRTL ? 'شراء' : 'Buys'}</span>
+                        <span className="text-[8px] sm:text-[9px] text-slate-500 dark:text-zinc-500">({buys1h}/{sells1h})</span>
                       </div>
                     </div>
 
                     {/* LIQUIDITY / FDV DENSITY */}
-                    <div className="flex justify-between items-center py-1 border-t border-[#141824]/60">
-                      <span className="text-zinc-400 text-[11px]">{isRTL ? 'كثافة السيولة للماركت كاب' : 'Liquidity/FDV Density'}</span>
-                      <span className="text-white font-bold">{lpDensityRatio}%</span>
+                    <div className="flex justify-between items-center py-0.5 sm:py-1 border-t border-slate-200/70 dark:border-[#141824]/60">
+                      <span className="text-slate-600 dark:text-zinc-400 text-[10px] sm:text-[11px]">{isRTL ? 'كثافة السيولة للماركت كاب' : 'Liquidity/FDV Density'}</span>
+                      <span className="text-slate-900 dark:text-white font-bold">{lpDensityRatio}%</span>
                     </div>
                   </div>
 
                   {/* ON-CHAIN CREDIBILITY & SECURITY AUDIT CARD */}
-                  <div className="bg-[#0C0E14] border border-[#1C2030] rounded-xl p-4 space-y-2.5 font-mono text-xs">
-                    <div className="flex justify-between items-center border-b border-[#141824] pb-2">
-                      <span className="text-[11px] font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
-                        <ShieldCheck className="w-3.5 h-3.5 text-sky-400" />
+                  <div className="bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] rounded-xl p-3 sm:p-4 space-y-2 sm:space-y-2.5 font-mono text-[11px] sm:text-xs">
+                    <div className="flex justify-between items-center border-b border-slate-200 dark:border-[#141824] pb-1.5 sm:pb-2">
+                      <span className="text-[10px] sm:text-[11px] font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
+                        <ShieldCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-sky-600 dark:text-sky-400" />
                         {isRTL ? 'التدقيق الأمني والمصداقية' : 'SECURITY & AUDIT'}
                       </span>
-                      <span className="text-[9px] text-sky-400 bg-sky-500/10 px-1.5 py-0.5 rounded border border-sky-500/20 font-bold">100% AUDITED</span>
+                      <span className="text-[8px] sm:text-[9px] text-sky-700 dark:text-sky-400 bg-sky-500/10 px-1.5 py-0.5 rounded border border-sky-500/25 font-bold">100% AUDITED</span>
                     </div>
 
-                    <div className="flex justify-between items-center py-0.5 text-[11px]">
-                      <span className="text-zinc-400">{isRTL ? 'عقد موثق ومفحوص' : 'Contract Verified'}</span>
-                      <span className="text-emerald-400 font-bold flex items-center gap-1">
+                    <div className="flex justify-between items-center py-0.5 text-[10px] sm:text-[11px]">
+                      <span className="text-slate-600 dark:text-zinc-400">{isRTL ? 'عقد موثق ومفحوص' : 'Contract Verified'}</span>
+                      <span className="text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1">
                         <Check className="w-3 h-3" /> {isRTL ? 'مفحوص ومطابق' : 'Verified'}
                       </span>
                     </div>
 
-                    <div className="flex justify-between items-center py-0.5 text-[11px]">
-                      <span className="text-zinc-400">{isRTL ? 'حرق / قفل السيولة' : 'LP Status'}</span>
-                      <span className="text-emerald-400 font-bold">{isRTL ? 'مقفول 100%' : '100% Locked'}</span>
+                    <div className="flex justify-between items-center py-0.5 text-[10px] sm:text-[11px]">
+                      <span className="text-slate-600 dark:text-zinc-400">{isRTL ? 'حرق / قفل السيولة' : 'LP Status'}</span>
+                      <span className="text-emerald-600 dark:text-emerald-400 font-bold">{isRTL ? 'مقفول 100%' : '100% Locked'}</span>
                     </div>
 
-                    <div className="flex justify-between items-center py-0.5 text-[11px]">
-                      <span className="text-zinc-400">{isRTL ? 'صلاحية صك العملات' : 'Mint Authority'}</span>
-                      <span className="text-emerald-400 font-bold">{isRTL ? 'معطلة بالكامل' : 'Disabled'}</span>
+                    <div className="flex justify-between items-center py-0.5 text-[10px] sm:text-[11px]">
+                      <span className="text-slate-600 dark:text-zinc-400">{isRTL ? 'صلاحية صك العملات' : 'Mint Authority'}</span>
+                      <span className="text-emerald-600 dark:text-emerald-400 font-bold">{isRTL ? 'معطلة بالكامل' : 'Disabled'}</span>
                     </div>
 
-                    <div className="flex justify-between items-center py-0.5 text-[11px]">
-                      <span className="text-zinc-400">{isRTL ? 'حصة أكبر 10 محافظ' : 'Top 10 Holders Share'}</span>
-                      <span className="text-zinc-200 font-bold">&lt; 14.2%</span>
+                    <div className="flex justify-between items-center py-0.5 text-[10px] sm:text-[11px]">
+                      <span className="text-slate-600 dark:text-zinc-400">{isRTL ? 'حصة أكبر 10 محافظ' : 'Top 10 Holders Share'}</span>
+                      <span className="text-slate-800 dark:text-zinc-200 font-bold">&lt; 14.2%</span>
                     </div>
                   </div>
 
@@ -2956,61 +4861,61 @@ export default function App() {
       {/* MOCK CHECKOUT BILLING MODAL */}
       <AnimatePresence>
         {showCheckoutModalState && (
-          <div className="fixed inset-0 bg-black/85 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-slate-950/60 dark:bg-black/85 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4">
             <motion.div 
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-[#08090E] border border-[#1C2030] rounded-2xl p-6 max-w-md w-full relative shadow-2xl font-mono text-xs"
+              className="bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#1C2030] rounded-xl sm:rounded-2xl p-4 sm:p-6 max-w-md w-full relative shadow-2xl font-mono text-[11px] sm:text-xs"
             >
               <button 
                 onClick={() => setShowCheckoutModalState(false)}
-                className="absolute right-4 top-4 text-zinc-500 hover:text-white text-lg font-mono"
+                className="absolute right-3.5 top-3.5 sm:right-4 sm:top-4 text-slate-500 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-white text-lg font-mono"
               >
                 ×
               </button>
               
-              <div className="flex items-center gap-3 mb-6">
-                <div className="p-2.5 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-400">
-                  <CreditCard className="w-6 h-6" />
+              <div className="flex items-center gap-2.5 sm:gap-3 mb-4 sm:mb-6">
+                <div className="p-2 sm:p-2.5 bg-amber-500/10 border border-amber-500/25 rounded-xl text-amber-600 dark:text-amber-400">
+                  <CreditCard className="w-5 h-5 sm:w-6 sm:h-6" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-white">Unlock Crypto Scanners PRO</h3>
-                  <p className="text-[10px] text-zinc-500">Instantly upgrade your trading terminals</p>
+                  <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">Unlock Crypto Scanners PRO</h3>
+                  <p className="text-[9.5px] sm:text-[10px] text-slate-500 dark:text-zinc-500">Instantly upgrade your trading terminals</p>
                 </div>
               </div>
 
               {paymentSuccess ? (
-                <div className="text-center py-8">
-                  <div className="w-14 h-14 bg-emerald-500/10 border border-emerald-500/35 text-emerald-400 rounded-full flex items-center justify-center mx-auto mb-4 animate-bounce">
-                    <Check className="w-7 h-7" />
+                <div className="text-center py-6 sm:py-8">
+                  <div className="w-12 h-12 sm:w-14 sm:h-14 bg-emerald-500/10 border border-emerald-500/35 text-emerald-600 dark:text-emerald-400 rounded-full flex items-center justify-center mx-auto mb-3 sm:mb-4 animate-bounce">
+                    <Check className="w-6 h-6 sm:w-7 sm:h-7" />
                   </div>
-                  <h4 className="text-emerald-400 font-bold text-md">Payment Confirmed!</h4>
-                  <p className="text-zinc-500 text-[10px] mt-1">PRO plan activated for 30 days.</p>
+                  <h4 className="text-emerald-600 dark:text-emerald-400 font-bold text-sm sm:text-base">Payment Confirmed!</h4>
+                  <p className="text-slate-500 dark:text-zinc-500 text-[10px] mt-1">PRO plan activated for 30 days.</p>
                 </div>
               ) : (
-                <form onSubmit={handleCheckout} className="space-y-4">
+                <form onSubmit={handleCheckout} className="space-y-3 sm:space-y-4">
                   
-                  <div className="bg-[#0C0E14] border border-[#1C2030] rounded-xl p-4 mb-4 flex justify-between items-center">
+                  <div className="bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] rounded-xl p-3 sm:p-4 mb-3 sm:mb-4 flex justify-between items-center">
                     <div>
-                      <span className="text-zinc-300 block font-bold">PRO Subscription Plan</span>
-                      <span className="text-[10px] text-zinc-500 block">30 days recurrent billing</span>
+                      <span className="text-slate-800 dark:text-zinc-300 block font-bold">PRO Subscription Plan</span>
+                      <span className="text-[9.5px] sm:text-[10px] text-slate-500 dark:text-zinc-500 block">30 days recurrent billing</span>
                     </div>
-                    <span className="text-lg font-bold text-emerald-400">$29.99</span>
+                    <span className="text-base sm:text-lg font-bold text-emerald-600 dark:text-emerald-400">$29.99</span>
                   </div>
 
                   <div>
-                    <label className="text-zinc-500 block mb-1">CARDHOLDER NAME</label>
+                    <label className="text-slate-500 dark:text-zinc-500 block mb-1 text-[10px] sm:text-[11px]">CARDHOLDER NAME</label>
                     <input 
                       type="text" 
                       required
                       placeholder="e.g. Satoshi Nakamoto"
-                      className="w-full bg-[#0C0E14] border border-[#1C2030] focus:border-emerald-400 rounded-lg py-2 px-3 text-white focus:outline-none placeholder:text-zinc-700"
+                      className="w-full bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] focus:border-emerald-500 dark:focus:border-emerald-400 rounded-lg py-1.5 px-2.5 sm:py-2 sm:px-3 text-slate-900 dark:text-white focus:outline-none placeholder:text-slate-400 dark:placeholder:text-zinc-700"
                     />
                   </div>
 
                   <div>
-                    <label className="text-zinc-500 block mb-1">CREDIT CARD NUMBER</label>
+                    <label className="text-slate-500 dark:text-zinc-500 block mb-1 text-[10px] sm:text-[11px]">CREDIT CARD NUMBER</label>
                     <input 
                       type="text" 
                       required
@@ -3018,13 +4923,13 @@ export default function App() {
                       placeholder="•••• •••• •••• ••••"
                       value={cardNumber}
                       onChange={(e) => setCardNumber(e.target.value)}
-                      className="w-full bg-[#0C0E14] border border-[#1C2030] focus:border-emerald-400 rounded-lg py-2 px-3 text-white focus:outline-none placeholder:text-zinc-700"
+                      className="w-full bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] focus:border-emerald-500 dark:focus:border-emerald-400 rounded-lg py-1.5 px-2.5 sm:py-2 sm:px-3 text-slate-900 dark:text-white focus:outline-none placeholder:text-slate-400 dark:placeholder:text-zinc-700"
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-2 gap-3 sm:gap-4">
                     <div>
-                      <label className="text-zinc-500 block mb-1">EXPIRY DATE</label>
+                      <label className="text-slate-500 dark:text-zinc-500 block mb-1 text-[10px] sm:text-[11px]">EXPIRY DATE</label>
                       <input 
                         type="text" 
                         required
@@ -3032,11 +4937,11 @@ export default function App() {
                         placeholder="MM/YY"
                         value={cardExpiry}
                         onChange={(e) => setCardExpiry(e.target.value)}
-                        className="w-full bg-[#0C0E14] border border-[#1C2030] focus:border-emerald-400 rounded-lg py-2 px-3 text-white focus:outline-none placeholder:text-zinc-700"
+                        className="w-full bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] focus:border-emerald-500 dark:focus:border-emerald-400 rounded-lg py-1.5 px-2.5 sm:py-2 sm:px-3 text-slate-900 dark:text-white focus:outline-none placeholder:text-slate-400 dark:placeholder:text-zinc-700"
                       />
                     </div>
                     <div>
-                      <label className="text-zinc-500 block mb-1">CVC SECURITY CODE</label>
+                      <label className="text-slate-500 dark:text-zinc-500 block mb-1 text-[10px] sm:text-[11px]">CVC SECURITY CODE</label>
                       <input 
                         type="password" 
                         required
@@ -3044,7 +4949,7 @@ export default function App() {
                         placeholder="•••"
                         value={cardCvc}
                         onChange={(e) => setCardCvc(e.target.value)}
-                        className="w-full bg-[#0C0E14] border border-[#1C2030] focus:border-emerald-400 rounded-lg py-2 px-3 text-white focus:outline-none placeholder:text-zinc-700"
+                        className="w-full bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] focus:border-emerald-500 dark:focus:border-emerald-400 rounded-lg py-1.5 px-2.5 sm:py-2 sm:px-3 text-slate-900 dark:text-white focus:outline-none placeholder:text-slate-400 dark:placeholder:text-zinc-700"
                       />
                     </div>
                   </div>
@@ -3052,9 +4957,9 @@ export default function App() {
                   <button 
                     type="submit"
                     disabled={isProcessingPayment}
-                    className="w-full mt-4 bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-400 hover:to-yellow-500 disabled:bg-zinc-800 text-black py-3 rounded-xl font-bold transition shadow-lg flex items-center justify-center gap-2"
+                    className="w-full mt-3 sm:mt-4 bg-gradient-to-r from-amber-500 to-yellow-600 hover:from-amber-400 hover:to-yellow-500 disabled:bg-slate-300 dark:disabled:bg-zinc-800 text-black py-2.5 sm:py-3 rounded-xl font-bold transition shadow-lg flex items-center justify-center gap-2"
                   >
-                    {isProcessingPayment ? <RefreshCw className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
+                    {isProcessingPayment ? <RefreshCw className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
                     {isProcessingPayment ? 'AUTHORIZING BLOCKCHAIN SECTOR...' : 'PAY $29.99 AND INITIALIZE PRO'}
                   </button>
 
@@ -3068,91 +4973,91 @@ export default function App() {
       {/* SECURE TERMINAL AUTH LOGIN / SIGNUP MODAL */}
       <AnimatePresence>
         {showAuthModal && (
-          <div className="fixed inset-0 bg-black/85 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-slate-950/60 dark:bg-black/85 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4">
             <motion.div 
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-[#08090E] border border-[#1C2030] rounded-2xl p-6 max-w-sm w-full relative shadow-2xl font-mono text-xs"
+              className="bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#1C2030] rounded-xl sm:rounded-2xl p-4 sm:p-6 max-w-sm w-full relative shadow-2xl font-mono text-[11px] sm:text-xs"
             >
               <button 
                 onClick={() => setShowAuthModal(false)}
-                className="absolute right-4 top-4 text-zinc-500 hover:text-white text-lg font-mono"
+                className="absolute right-3.5 top-3.5 sm:right-4 sm:top-4 text-slate-500 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-white text-lg font-mono"
               >
                 ×
               </button>
               
-              <div className="flex items-center gap-2.5 mb-6">
-                <div className="p-2 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-emerald-400">
-                  <User className="w-5 h-5" />
+              <div className="flex items-center gap-2 sm:gap-2.5 mb-4 sm:mb-6">
+                <div className="p-1.5 sm:p-2 bg-emerald-500/10 border border-emerald-500/25 rounded-xl text-emerald-600 dark:text-emerald-400">
+                  <User className="w-4 h-4 sm:w-5 sm:h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-white">Connect Terminal</h3>
-                  <p className="text-[10px] text-zinc-500">DeFi Network Identity Authenticator</p>
+                  <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">Connect Terminal</h3>
+                  <p className="text-[9.5px] sm:text-[10px] text-slate-500 dark:text-zinc-500">DeFi Network Identity Authenticator</p>
                 </div>
               </div>
 
               {authError && (
-                <div className="bg-red-500/10 border border-red-500/25 rounded-lg p-3 text-red-400 mb-4 flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="bg-red-500/10 border border-red-500/25 rounded-lg p-2.5 sm:p-3 text-red-700 dark:text-red-400 mb-3 sm:mb-4 flex items-start gap-2">
+                  <AlertCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 mt-0.5" />
                   <span>{authError}</span>
                 </div>
               )}
 
-              <form onSubmit={handleAuth} className="space-y-4">
+              <form onSubmit={handleAuth} className="space-y-3 sm:space-y-4">
                 <div>
-                  <label className="text-zinc-500 block mb-1">EMAIL ADDRESS</label>
+                  <label className="text-slate-500 dark:text-zinc-500 block mb-1 text-[10px] sm:text-[11px]">EMAIL ADDRESS</label>
                   <input 
                     type="email" 
                     required
                     value={authEmail}
                     onChange={(e) => setAuthEmail(e.target.value)}
                     placeholder="e.g. trader@alpha.com"
-                    className="w-full bg-[#0C0E14] border border-[#1C2030] focus:border-emerald-400 rounded-lg py-2.5 px-3 text-white focus:outline-none placeholder:text-zinc-700"
+                    className="w-full bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] focus:border-emerald-500 dark:focus:border-emerald-400 rounded-lg py-2 px-2.5 sm:py-2.5 sm:px-3 text-slate-900 dark:text-white focus:outline-none placeholder:text-slate-400 dark:placeholder:text-zinc-700"
                   />
                 </div>
 
                 <div>
-                  <label className="text-zinc-500 block mb-1">SECURITY PASSWORD</label>
+                  <label className="text-slate-500 dark:text-zinc-500 block mb-1 text-[10px] sm:text-[11px]">SECURITY PASSWORD</label>
                   <input 
                     type="password" 
                     required
                     value={authPassword}
                     onChange={(e) => setAuthPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full bg-[#0C0E14] border border-[#1C2030] focus:border-emerald-400 rounded-lg py-2.5 px-3 text-white focus:outline-none placeholder:text-zinc-700"
+                    className="w-full bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] focus:border-emerald-500 dark:focus:border-emerald-400 rounded-lg py-2 px-2.5 sm:py-2.5 sm:px-3 text-slate-900 dark:text-white focus:outline-none placeholder:text-slate-400 dark:placeholder:text-zinc-700"
                   />
                 </div>
 
                 <button 
                   type="submit"
-                  className="w-full bg-emerald-500 hover:bg-emerald-400 text-black py-2.5 rounded-xl font-bold transition shadow-lg"
+                  className="w-full bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-black py-2 sm:py-2.5 rounded-xl font-bold transition shadow-lg"
                 >
                   {authMode === 'login' ? 'ESTABLISH SECURE LINK' : 'PROVISION NEW IDENTITY'}
                 </button>
               </form>
 
-              <div className="mt-4 text-center text-zinc-500">
+              <div className="mt-3.5 sm:mt-4 text-center text-slate-500 dark:text-zinc-500">
                 {authMode === 'login' ? (
                   <p>
                     New terminal trader?{" "}
-                    <button onClick={() => setAuthMode('register')} className="text-emerald-400 underline font-bold">
+                    <button onClick={() => setAuthMode('register')} className="text-emerald-600 dark:text-emerald-400 underline font-bold">
                       Provision identity
                     </button>
                   </p>
                 ) : (
                   <p>
                     Have credentials?{" "}
-                    <button onClick={() => setAuthMode('login')} className="text-emerald-400 underline font-bold">
+                    <button onClick={() => setAuthMode('login')} className="text-emerald-600 dark:text-emerald-400 underline font-bold">
                       Sign In here
                     </button>
                   </p>
                 )}
 
-                <div className="border-t border-[#141824] pt-4 mt-4">
+                <div className="border-t border-slate-200 dark:border-[#141824] pt-3 sm:pt-4 mt-3 sm:mt-4">
                   <button 
                     onClick={signInAnonymously}
-                    className="w-full bg-[#0C0E14] hover:bg-[#161924] text-zinc-400 hover:text-emerald-400 py-2.5 rounded-xl text-[10px] border border-[#1C2030] transition"
+                    className="w-full bg-slate-50 hover:bg-slate-100 dark:bg-[#0C0E14] dark:hover:bg-[#161924] text-slate-600 dark:text-zinc-400 hover:text-emerald-600 dark:hover:text-emerald-400 py-2 sm:py-2.5 rounded-xl text-[10px] border border-slate-200 dark:border-[#1C2030] transition"
                   >
                     🚀 CONNECT INSTANT GUEST SHELL
                   </button>
@@ -3164,6 +5069,322 @@ export default function App() {
         )}
       </AnimatePresence>
 
+      {/* HIGH SIGNAL (+80) PRE-FILLED PRICE ALERT SETTINGS MODAL */}
+      <AnimatePresence>
+        {showHighSignalAlertModal && (() => {
+          const highSignalTokens = trendingTokens
+            .filter((tok) => tok.metrics.score >= 80)
+            .sort((a, b) => b.metrics.score - a.metrics.score);
+          const selectedHighTok =
+            highSignalTokens.find((t) => t.pair.pairAddress === highSignalModalPairAddr) ||
+            highSignalTokens[0] ||
+            null;
+          const selectedLivePrice = selectedHighTok ? parseFloat(selectedHighTok.pair.priceUsd || '0') : 0;
+          const highPairSet = new Set(highSignalTokens.map((t) => t.pair.pairAddress));
+          const activeHighAlerts = priceAlerts.filter(
+            (a) => a.status === 'active' && highPairSet.has(a.pairAddress)
+          );
+
+          return (
+            <div
+              className="fixed inset-0 bg-slate-950/60 dark:bg-black/85 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4"
+              onClick={() => setShowHighSignalAlertModal(false)}
+            >
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95, y: 8 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95, y: 8 }}
+                onClick={(e) => e.stopPropagation()}
+                className="bg-white dark:bg-[#08090E] border border-emerald-500/40 dark:border-emerald-500/35 rounded-xl sm:rounded-2xl p-4 sm:p-6 max-w-lg w-full relative shadow-[0_0_40px_rgba(16,185,129,0.18)] font-mono text-[11px] sm:text-xs max-h-[90vh] overflow-y-auto"
+              >
+                <button
+                  type="button"
+                  onClick={() => setShowHighSignalAlertModal(false)}
+                  className="absolute right-3.5 top-3.5 sm:right-4 sm:top-4 text-slate-500 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-white transition p-1"
+                  aria-label="Close"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+
+                <div className="flex items-center gap-2.5 sm:gap-3 mb-4 sm:mb-5 pr-6">
+                  <div className="p-2 sm:p-2.5 bg-emerald-500/15 border border-emerald-500/30 rounded-xl text-emerald-600 dark:text-emerald-400">
+                    <BellRing className="w-4 h-4 sm:w-5 sm:h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white font-sans">
+                      {lang === 'ar'
+                        ? 'إعدادات تنبيهات الإشارات القوية (+80)'
+                        : lang === 'fr'
+                        ? 'Alertes Signaux Élevés (+80)'
+                        : 'High Signal (+80) Alert Settings'}
+                    </h3>
+                    <p className="text-[9.5px] sm:text-[10px] text-slate-600 dark:text-zinc-400 mt-0.5">
+                      {lang === 'ar'
+                        ? `مخصص لـ ${highSignalTokens.length} عملة بتقييم +80 فأعلى · محفوظ عبر Firestore`
+                        : `${highSignalTokens.length} qualifying +80 score tokens · Saved to Firestore`}
+                    </p>
+                  </div>
+                </div>
+
+                {!firebaseUser && (
+                  <div className="mb-3.5 sm:mb-4 bg-amber-500/10 dark:bg-amber-950/25 border border-amber-500/35 rounded-xl p-2.5 sm:p-3 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[10px] sm:text-[11px] text-amber-700 dark:text-amber-300">
+                      {lang === 'ar'
+                        ? 'سجّل كضيف أو بحسابك لحفظ التنبيهات في Firestore.'
+                        : 'Sign in or use Guest access to save alerts to Firestore.'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={signInAnonymously}
+                      className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-black text-[10px] font-bold transition"
+                    >
+                      {lang === 'ar' ? 'دخول ضيف فوري' : 'Instant Guest'}
+                    </button>
+                  </div>
+                )}
+
+                {highSignalTokens.length === 0 ? (
+                  <div className="py-6 sm:py-8 text-center text-slate-500 dark:text-zinc-500 border border-dashed border-slate-300 dark:border-[#1C2030] rounded-xl">
+                    {lang === 'ar'
+                      ? 'لا توجد عملات بتقييم +80 حالياً. جارٍ تحديث البث المباشر...'
+                      : 'No +80 High Signal tokens in feed right now. Live stream is scanning...'}
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!selectedHighTok) return;
+                      const parsedTarget = parseFloat(highSignalModalTarget);
+                      const ok = await createPriceAlert({
+                        pairAddress: selectedHighTok.pair.pairAddress,
+                        tokenAddress: selectedHighTok.pair.baseToken.address,
+                        symbol: selectedHighTok.pair.baseToken.symbol,
+                        name: selectedHighTok.pair.baseToken.name,
+                        chainId: selectedHighTok.pair.chainId,
+                        targetPrice: parsedTarget,
+                        initialPrice: selectedLivePrice,
+                        condition: highSignalModalCondition,
+                      });
+                      if (ok) {
+                        setShowHighSignalAlertModal(false);
+                      }
+                    }}
+                    className="space-y-3 sm:space-y-4"
+                  >
+                    {/* Qualifying +80 Tokens Picker */}
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="text-[9.5px] sm:text-[10px] text-slate-600 dark:text-zinc-400 uppercase font-bold">
+                          {lang === 'ar' ? 'اختر عملة من فئة (+80)' : 'Select High Signal Token (+80)'}
+                        </label>
+                        <span className="text-[9.5px] sm:text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">
+                          {highSignalTokens.length} {lang === 'ar' ? 'عملات' : 'tokens'}
+                        </span>
+                      </div>
+                      <div className="max-h-36 sm:max-h-44 overflow-y-auto space-y-1.5 pr-1 bg-slate-50 dark:bg-[#05060A] border border-slate-200 dark:border-[#141824] rounded-xl p-1.5 sm:p-2">
+                        {highSignalTokens.map((tok) => {
+                          const isSelected = selectedHighTok?.pair.pairAddress === tok.pair.pairAddress;
+                          const tokPrice = parseFloat(tok.pair.priceUsd || '0');
+                          const chg24 = tok.pair.priceChange?.h24 ?? 0;
+                          return (
+                            <button
+                              key={tok.pair.pairAddress}
+                              type="button"
+                              onClick={() => {
+                                setHighSignalModalPairAddr(tok.pair.pairAddress);
+                                setHighSignalModalTarget(
+                                  computePrefilledTargetPrice(tokPrice, highSignalModalCondition, 0.05)
+                                );
+                              }}
+                              className={`w-full px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg border flex items-center justify-between gap-2 transition text-start ${
+                                isSelected
+                                  ? 'bg-emerald-500/15 border-emerald-500/60 text-slate-900 dark:text-white'
+                                  : 'bg-white dark:bg-[#0C0E14] border-slate-200 dark:border-[#1C2030] text-slate-700 dark:text-zinc-300 hover:border-emerald-500/35'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                                <TokenAvatar
+                                  symbol={tok.pair.baseToken.symbol}
+                                  imageUrl={tok.pair.info?.imageUrl}
+                                  size="sm"
+                                />
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-extrabold text-slate-900 dark:text-white text-[11px] sm:text-xs">
+                                      ${tok.pair.baseToken.symbol}
+                                    </span>
+                                    <span className="text-[8.5px] sm:text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
+                                      {tok.metrics.score}
+                                    </span>
+                                  </div>
+                                  <span className="text-[9px] text-slate-500 dark:text-zinc-500 block truncate max-w-[140px] sm:max-w-[160px]">
+                                    {tok.pair.baseToken.name}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <div className="text-[10.5px] sm:text-[11px] font-bold text-slate-900 dark:text-white">
+                                  ${tokPrice < 0.01 ? tokPrice.toFixed(6) : tokPrice.toLocaleString(undefined, { maximumFractionDigits: 4 })}
+                                </div>
+                                <div className={`text-[8.5px] sm:text-[9px] font-bold ${chg24 >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+                                  {chg24 >= 0 ? '+' : ''}{chg24.toFixed(2)}%
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Condition & Pre-filled Target Price */}
+                    {selectedHighTok && (
+                      <div className="bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] rounded-xl p-3 sm:p-3.5 space-y-2.5 sm:space-y-3">
+                        <div className="flex items-center justify-between text-[10.5px] sm:text-[11px] border-b border-slate-200 dark:border-[#141824] pb-1.5 sm:pb-2">
+                          <span className="text-slate-600 dark:text-zinc-400">
+                            {lang === 'ar' ? 'السعر الحالي لـ' : 'Live price for'}{' '}
+                            <strong className="text-slate-900 dark:text-white">${selectedHighTok.pair.baseToken.symbol}</strong>
+                          </span>
+                          <span className="text-emerald-600 dark:text-emerald-400 font-extrabold">
+                            ${selectedLivePrice < 0.01 ? selectedLivePrice.toFixed(6) : selectedLivePrice.toLocaleString(undefined, { maximumFractionDigits: 4 })}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
+                          <div>
+                            <label className="block text-[9.5px] sm:text-[10px] text-slate-500 dark:text-zinc-500 uppercase mb-1">
+                              {lang === 'ar' ? 'شرط التنبيه' : 'Condition'}
+                            </label>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setHighSignalModalCondition('above');
+                                  setHighSignalModalTarget(computePrefilledTargetPrice(selectedLivePrice, 'above', 0.05));
+                                }}
+                                className={`py-1.5 sm:py-2 rounded-lg text-[10.5px] sm:text-[11px] font-bold border transition flex items-center justify-center gap-1 ${
+                                  highSignalModalCondition === 'above'
+                                    ? 'bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border-emerald-500/50'
+                                    : 'bg-white dark:bg-[#08090E] text-slate-600 dark:text-zinc-400 border-slate-200 dark:border-[#1C2030]'
+                                }`}
+                              >
+                                <TrendingUp className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                                {lang === 'ar' ? 'فوق' : 'Above'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setHighSignalModalCondition('below');
+                                  setHighSignalModalTarget(computePrefilledTargetPrice(selectedLivePrice, 'below', 0.05));
+                                }}
+                                className={`py-1.5 sm:py-2 rounded-lg text-[10.5px] sm:text-[11px] font-bold border transition flex items-center justify-center gap-1 ${
+                                  highSignalModalCondition === 'below'
+                                    ? 'bg-red-500/15 dark:bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/50'
+                                    : 'bg-white dark:bg-[#08090E] text-slate-600 dark:text-zinc-400 border-slate-200 dark:border-[#1C2030]'
+                                }`}
+                              >
+                                <TrendingDown className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                                {lang === 'ar' ? 'تحت' : 'Below'}
+                              </button>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-[9.5px] sm:text-[10px] text-slate-500 dark:text-zinc-500 uppercase mb-1">
+                              {lang === 'ar' ? 'السعر المستهدف ($)' : 'Target Price (USD)'}
+                            </label>
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              required
+                              value={highSignalModalTarget}
+                              onChange={(e) => setHighSignalModalTarget(e.target.value)}
+                              className="w-full min-w-0 bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#1C2030] focus:border-emerald-500/60 rounded-lg px-2.5 py-1.5 sm:px-3 sm:py-2 text-[11px] sm:text-xs text-slate-900 dark:text-white focus:outline-none"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap pt-1">
+                          <span className="text-[9.5px] sm:text-[10px] text-slate-500 dark:text-zinc-500">{lang === 'ar' ? 'تعبئة تلقائية:' : 'Quick %:'}</span>
+                          {[-0.1, -0.05, 0.05, 0.1, 0.25].map((delta) => (
+                            <button
+                              key={delta}
+                              type="button"
+                              onClick={() => {
+                                const cond = delta >= 0 ? 'above' : 'below';
+                                setHighSignalModalCondition(cond);
+                                setHighSignalModalTarget(
+                                  computePrefilledTargetPrice(selectedLivePrice, cond, Math.abs(delta))
+                                );
+                              }}
+                              className="px-1.5 py-0.5 sm:px-2 sm:py-1 rounded bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#1C2030] hover:border-emerald-500/45 text-[9.5px] sm:text-[10px] text-slate-700 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white transition"
+                            >
+                              {delta > 0 ? `+${delta * 100}%` : `${delta * 100}%`}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowHighSignalAlertModal(false)}
+                        className="px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] text-slate-700 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white font-bold transition"
+                      >
+                        {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={isSavingAlert || !selectedHighTok}
+                        className="px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 disabled:bg-slate-300 dark:disabled:bg-zinc-800 text-white dark:text-black font-extrabold transition flex items-center gap-1.5"
+                      >
+                        <BellRing className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                        {isSavingAlert
+                          ? (lang === 'ar' ? 'جارٍ الحفظ...' : 'Saving...')
+                          : (lang === 'ar' ? 'حفظ تنبيه الإشارة القوية' : 'Save High Signal Alert')}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* Existing Active Alerts for +80 Tokens */}
+                {activeHighAlerts.length > 0 && (
+                  <div className="mt-4 sm:mt-5 pt-3 sm:pt-4 border-t border-slate-200 dark:border-[#141824] space-y-2">
+                    <div className="text-[9.5px] sm:text-[10px] font-bold text-slate-600 dark:text-zinc-400 uppercase tracking-wider">
+                      {lang === 'ar' ? 'التنبيهات النشطة لفئة (+80)' : 'Active High Signal Alerts'} ({activeHighAlerts.length})
+                    </div>
+                    <div className="space-y-1.5 max-h-28 sm:max-h-32 overflow-y-auto">
+                      {activeHighAlerts.map((alert) => (
+                        <div
+                          key={alert.id}
+                          className="flex items-center justify-between bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] rounded-lg px-2.5 py-1.5 sm:px-3 sm:py-2 text-[10.5px] sm:text-[11px]"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-slate-900 dark:text-white">${alert.symbol}</span>
+                            <span className={alert.condition === 'above' ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}>
+                              {alert.condition === 'above' ? '≥' : '≤'} ${alert.targetPrice < 0.01 ? alert.targetPrice.toFixed(6) : alert.targetPrice}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => deletePriceAlert(alert.id)}
+                            className="text-slate-500 dark:text-zinc-500 hover:text-red-600 dark:hover:text-red-400 transition"
+                            title="Delete Alert"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </motion.div>
+            </div>
+          );
+        })()}
+      </AnimatePresence>
+
       {/* FLOAT TOAST NOTIFICATIONS */}
       <AnimatePresence>
         {toastMessage && (
@@ -3171,10 +5392,10 @@ export default function App() {
             initial={{ opacity: 0, y: 50 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 50 }}
-            className="fixed bottom-6 right-6 z-50 bg-[#0C0E14] border border-emerald-500/40 text-emerald-400 py-3.5 px-5 rounded-xl shadow-2xl font-mono text-xs flex items-center gap-2"
+            className="fixed bottom-14 lg:bottom-6 right-3 sm:right-6 z-50 bg-white dark:bg-[#0C0E14] border border-emerald-500/40 text-emerald-700 dark:text-emerald-400 py-2.5 px-3.5 sm:py-3.5 sm:px-5 rounded-lg sm:rounded-xl shadow-xl dark:shadow-2xl font-mono text-[11px] sm:text-xs flex items-center gap-2 max-w-[90vw]"
           >
-            <Check className="w-4 h-4" />
-            <span>{toastMessage}</span>
+            <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span className="truncate">{toastMessage}</span>
           </motion.div>
         )}
       </AnimatePresence>

@@ -40,6 +40,14 @@ export interface TokenPair {
   };
   fdv?: number;
   pairCreatedAt?: number;
+  isNewDiscovery?: boolean;
+  discoveredAt?: number;
+  listingType?: 'DEX' | 'CEX';
+  listedExchanges?: string[];
+  primaryExchange?: string;
+  high24h?: number;
+  low24h?: number;
+  tradeCount24h?: number;
   info?: {
     imageUrl?: string;
     websites?: Array<{ label: string; url: string }>;
@@ -69,6 +77,23 @@ export interface AppUser {
   referralCode: string;
   referredBy: string | null;
   referralCount: number;
+  createdAt: string;
+}
+
+export interface PriceAlert {
+  id: string;
+  uid: string;
+  pairAddress: string;
+  tokenAddress: string;
+  symbol: string;
+  name: string;
+  chainId: string;
+  targetPrice: number;
+  initialPrice: number;
+  condition: 'above' | 'below';
+  status: 'active' | 'triggered';
+  triggeredAt?: string | null;
+  triggeredPrice?: number | null;
   createdAt: string;
 }
 
