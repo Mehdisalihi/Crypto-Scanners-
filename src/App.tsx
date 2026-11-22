@@ -1,4 +1,13 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import {
+  ResponsiveContainer,
+  ComposedChart,
+  Area,
+  Line,
+  YAxis,
+  XAxis,
+  Tooltip
+} from 'recharts';
 import { 
   Search, 
   TrendingUp, 
@@ -42,7 +51,7 @@ import {
   Moon
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { db, auth, OperationType, handleFirestoreError } from './firebase';
+import { db, auth, googleProvider, signInWithPopup, OperationType, handleFirestoreError } from './firebase';
 import { 
   signInWithEmailAndPassword, 
   createUserWithEmailAndPassword, 
@@ -64,6 +73,8 @@ import {
 } from 'firebase/firestore';
 import { translations } from './translations';
 import { TokenPair, PumpScoreMetrics, AppUser, Language, PriceAlert } from './types';
+
+const APP_LOGO_URL = '/assets/aistudio/6CC66189-A1EF-4197-8A84-C9F2AAF241E5_03fb7dac.png';
 
 // Custom high-fidelity SVGs for screenshot-matching coins
 const FrogIcon = () => (
@@ -353,8 +364,10 @@ export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<any>(null);
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [authConfirmPassword, setAuthConfirmPassword] = useState('');
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('register');
   const [authError, setAuthError] = useState('');
+  const [isAuthSubmitting, setIsAuthSubmitting] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
 
   // Layout Tab State
@@ -407,6 +420,86 @@ export default function App() {
     delta: 0,
     direction: 'flat',
   });
+
+  // 15-Minute Rolling Score History for all tokens with score >= 80
+  type HighSignal15mPoint = {
+    ts: number;
+    avgScore: number;
+    maxScore: number;
+    minScore: number;
+    count: number;
+  };
+  const [highSignalHistory15m, setHighSignalHistory15m] = useState<HighSignal15mPoint[]>(() => {
+    try {
+      const raw = localStorage.getItem('cs_high_signal_15m');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const cutoff = Date.now() - 15 * 60 * 1000;
+      return parsed.filter(
+        (pt: any) =>
+          pt &&
+          typeof pt.ts === 'number' &&
+          pt.ts >= cutoff &&
+          typeof pt.avgScore === 'number'
+      );
+    } catch {
+      return [];
+    }
+  });
+  const lastClient15mSampleRef = useRef<number>(0);
+
+  const mergeHighSignal15mPoints = (
+    prev: HighSignal15mPoint[],
+    incoming: HighSignal15mPoint[]
+  ): HighSignal15mPoint[] => {
+    const cutoff = Date.now() - 15 * 60 * 1000;
+    const byBucket = new Map<number, HighSignal15mPoint>();
+    for (const pt of [...prev, ...incoming]) {
+      if (!pt || typeof pt.ts !== 'number' || pt.ts < cutoff || typeof pt.avgScore !== 'number') {
+        continue;
+      }
+      // Deduplicate into ~4s buckets keeping latest sample per bucket
+      const bucket = Math.floor(pt.ts / 4000);
+      const existing = byBucket.get(bucket);
+      if (!existing || pt.ts >= existing.ts) {
+        byBucket.set(bucket, pt);
+      }
+    }
+    const merged = Array.from(byBucket.values())
+      .sort((a, b) => a.ts - b.ts)
+      .slice(-180);
+    try {
+      localStorage.setItem('cs_high_signal_15m', JSON.stringify(merged));
+    } catch {
+      // ignore storage quota error
+    }
+    return merged;
+  };
+
+  const highSignalSparklineData = useMemo(() => {
+    const cutoff = Date.now() - 15 * 60 * 1000;
+    const pts = highSignalHistory15m.filter((pt) => pt.ts >= cutoff);
+    if (pts.length === 1) {
+      const only = pts[0];
+      return [{ ...only, ts: only.ts - 15_000 }, only];
+    }
+    return pts;
+  }, [highSignalHistory15m]);
+
+  const highSignalSparkDomain = useMemo<[number, number]>(() => {
+    if (highSignalSparklineData.length === 0) return [80, 100];
+    let minVal = 100;
+    let maxVal = 80;
+    for (const pt of highSignalSparklineData) {
+      if (pt.avgScore < minVal) minVal = pt.avgScore;
+      if (pt.maxScore > maxVal) maxVal = pt.maxScore;
+    }
+    return [
+      Math.max(76, Math.floor(minVal - 2)),
+      Math.min(100, Math.ceil(maxVal + 1)),
+    ];
+  }, [highSignalSparklineData]);
 
   // Watchlist State (Firestore)
   const [watchlist, setWatchlist] = useState<Array<{ id: string; pair: TokenPair; metrics: PumpScoreMetrics }>>([]);
@@ -558,6 +651,7 @@ export default function App() {
     tokens?: Array<{ pair: TokenPair; metrics: PumpScoreMetrics }>;
     newTokensCount?: number;
     latestNewToken?: any;
+    highSignalHistory15m?: HighSignal15mPoint[];
   }) => {
     if (typeof payload.tick === 'number') setLiveTick(payload.tick);
     const ts = payload.updatedAt ? new Date(payload.updatedAt) : new Date();
@@ -629,6 +723,9 @@ export default function App() {
     }
     if (typeof payload.newTokensCount === 'number') setNewTokensCount(payload.newTokensCount);
     if (payload.latestNewToken) setLatestNewToken(payload.latestNewToken);
+    if (Array.isArray(payload.highSignalHistory15m) && payload.highSignalHistory15m.length > 0) {
+      setHighSignalHistory15m((prev) => mergeHighSignal15mPoints(prev, payload.highSignalHistory15m!));
+    }
   };
 
   // Load Initial Live Feed & Connect 1-Second Real-Time SSE Stream
@@ -707,6 +804,21 @@ export default function App() {
       delta,
       direction,
     });
+
+    if (highGroup.length > 0) {
+      const scores = highGroup.map((t) => Number(t.metrics?.score || 0));
+      const pt: HighSignal15mPoint = {
+        ts: now,
+        avgScore: Number((scores.reduce((s, v) => s + v, 0) / scores.length).toFixed(2)),
+        maxScore: Math.max(...scores),
+        minScore: Math.min(...scores),
+        count: highGroup.length,
+      };
+      if (now - lastClient15mSampleRef.current >= 5000) {
+        lastClient15mSampleRef.current = now;
+        setHighSignalHistory15m((prev) => mergeHighSignal15mPoints(prev, [pt]));
+      }
+    }
   }, [trendingTokens]);
 
   // Sync Auth State
@@ -1237,8 +1349,8 @@ export default function App() {
   const toggleWatchlist = async () => {
     if (!activeToken) return;
     if (!firebaseUser) {
-      showToast("Please sign in to save watchlists!");
-      setShowAuthModal(true);
+      showToast(lang === 'ar' ? 'يرجى إنشاء حساب أو تسجيل الدخول لحفظ قائمة المتابعة' : 'Please create an account or sign in to save watchlists!');
+      openAuthModal('register');
       return;
     }
 
@@ -1283,8 +1395,8 @@ export default function App() {
     }
 
     if (!firebaseUser) {
-      showToast(lang === 'ar' ? 'سجّل الدخول أو اختر دخول الضيف لحفظ التنبيهات' : 'Please sign in or use Guest access to save alerts');
-      setShowAuthModal(true);
+      showToast(lang === 'ar' ? 'أنشئ حساباً أو سجّل الدخول لحفظ التنبيهات' : 'Please create an account or sign in to save alerts');
+      openAuthModal('register');
       return false;
     }
 
@@ -1527,34 +1639,148 @@ export default function App() {
     }, 1500);
   };
 
+  const openAuthModal = (mode: 'login' | 'register' = 'register') => {
+    setAuthMode(mode);
+    setAuthError('');
+    setAuthConfirmPassword('');
+    setShowAuthModal(true);
+  };
+
+  const getFriendlyAuthError = (err: any) => {
+    const code = err?.code || '';
+    if (code === 'auth/email-already-in-use') {
+      return lang === 'ar'
+        ? 'هذا البريد الإلكتروني مسجّل بالفعل. انتقل إلى "تسجيل الدخول".'
+        : lang === 'fr'
+        ? 'Cet e-mail est déjà enregistré. Essayez de vous connecter.'
+        : 'This email is already registered. Switch to Sign In instead.';
+    }
+    if (code === 'auth/invalid-email') {
+      return lang === 'ar'
+        ? 'صيغة البريد الإلكتروني غير صالحة.'
+        : lang === 'fr'
+        ? 'Adresse e-mail invalide.'
+        : 'Invalid email address format.';
+    }
+    if (code === 'auth/weak-password') {
+      return lang === 'ar'
+        ? 'كلمة المرور ضعيفة، يجب أن تتكون من 6 أحرف على الأقل.'
+        : lang === 'fr'
+        ? 'Le mot de passe doit contenir au moins 6 caractères.'
+        : 'Password must be at least 6 characters long.';
+    }
+    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+      return lang === 'ar'
+        ? 'البريد الإلكتروني أو كلمة المرور غير صحيحة.'
+        : lang === 'fr'
+        ? 'E-mail ou mot de passe incorrect.'
+        : 'Incorrect email or password.';
+    }
+    if (code === 'auth/operation-not-allowed') {
+      return lang === 'ar'
+        ? 'طريقة البريد/كلمة المرور غير مفعّلة بعد في إعدادات Firebase Authentication. استخدم "المتابعة عبر Google" أعلاه أو فعّل مزود Email/Password في Firebase Console.'
+        : lang === 'fr'
+        ? 'Cette méthode n’est pas encore activée dans Firebase Console. Utilisez Google ou activez Email/Password dans Firebase Authentication.'
+        : 'This sign-in provider is not enabled in Firebase Console yet. Use "Continue with Google" above or enable Email/Password under Firebase Console → Authentication → Sign-in method.';
+    }
+    if (code === 'auth/popup-closed-by-user') {
+      return lang === 'ar'
+        ? 'تم إغلاق نافذة تسجيل Google قبل إتمام العملية.'
+        : 'Google sign-in popup was closed before completing.';
+    }
+    if (code === 'auth/popup-blocked') {
+      return lang === 'ar'
+        ? 'تم حظر النافذة المنبثقة من المتصفح. اسمح بالنوافذ المنبثقة وحاول مجدداً.'
+        : 'Popup blocked by browser. Please allow popups and try again.';
+    }
+    return err?.message || (lang === 'ar' ? 'حدث خطأ أثناء المصادقة.' : 'Authentication failed.');
+  };
+
   // Auth Submit handler
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
+    const trimmedEmail = authEmail.trim();
+    if (!trimmedEmail) {
+      setAuthError(lang === 'ar' ? 'يرجى إدخال البريد الإلكتروني.' : 'Please enter your email address.');
+      return;
+    }
+    if (authPassword.length < 6) {
+      setAuthError(
+        lang === 'ar'
+          ? 'كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.'
+          : 'Password must be at least 6 characters.'
+      );
+      return;
+    }
+    if (authMode === 'register' && authPassword !== authConfirmPassword) {
+      setAuthError(
+        lang === 'ar'
+          ? 'كلمتا المرور غير متطابقتين.'
+          : lang === 'fr'
+          ? 'Les mots de passe ne correspondent pas.'
+          : 'Passwords do not match.'
+      );
+      return;
+    }
+
+    setIsAuthSubmitting(true);
     try {
       if (authMode === 'login') {
-        await signInWithEmailAndPassword(auth, authEmail, authPassword);
-        showToast("Logged in successfully!");
+        await signInWithEmailAndPassword(auth, trimmedEmail, authPassword);
+        showToast(lang === 'ar' ? 'تم تسجيل الدخول بنجاح!' : 'Logged in successfully!');
       } else {
-        await createUserWithEmailAndPassword(auth, authEmail, authPassword);
-        showToast("Account created successfully!");
+        await createUserWithEmailAndPassword(auth, trimmedEmail, authPassword);
+        showToast(lang === 'ar' ? 'تم إنشاء الحساب بنجاح!' : 'Account created successfully!');
       }
       setShowAuthModal(false);
       setAuthEmail('');
       setAuthPassword('');
+      setAuthConfirmPassword('');
     } catch (err: any) {
-      setAuthError(err.message);
+      setAuthError(getFriendlyAuthError(err));
+    } finally {
+      setIsAuthSubmitting(false);
+    }
+  };
+
+  const handleGoogleAuth = async () => {
+    setAuthError('');
+    setIsAuthSubmitting(true);
+    try {
+      await signInWithPopup(auth, googleProvider);
+      showToast(lang === 'ar' ? 'تم التسجيل والدخول عبر Google بنجاح!' : 'Signed in with Google successfully!');
+      setShowAuthModal(false);
+      setAuthEmail('');
+      setAuthPassword('');
+      setAuthConfirmPassword('');
+    } catch (err: any) {
+      const msg = getFriendlyAuthError(err);
+      setAuthError(msg);
+      if (!showAuthModal) {
+        setShowAuthModal(true);
+      }
+    } finally {
+      setIsAuthSubmitting(false);
     }
   };
 
   const signInAnonymously = async () => {
     setAuthError('');
+    setIsAuthSubmitting(true);
     try {
       await firebaseSignInAnonymously(auth);
-      showToast("Logged in as Instant Guest!");
+      showToast(lang === 'ar' ? 'تم الدخول بحساب ضيف فوري!' : 'Logged in as Instant Guest!');
       setShowAuthModal(false);
     } catch (err: any) {
-      setAuthError(err.message);
+      const msg = getFriendlyAuthError(err);
+      setAuthError(msg);
+      if (!showAuthModal) {
+        setShowHighSignalAlertModal(false);
+        setShowAuthModal(true);
+      }
+    } finally {
+      setIsAuthSubmitting(false);
     }
   };
 
@@ -1693,12 +1919,26 @@ export default function App() {
           <Menu className="w-4 h-4" />
         </button>
         <div className="flex items-center gap-1.5 min-w-0">
-          <div className="w-5 h-5 rounded-md bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center shrink-0">
-            <span className="text-emerald-600 dark:text-emerald-400 font-bold text-[10px]">▲</span>
+          <div className="w-6 h-6 rounded-md overflow-hidden border border-slate-200/80 dark:border-white/10 bg-white flex items-center justify-center shrink-0 shadow-xs">
+            <img
+              src={APP_LOGO_URL}
+              alt="Crypto Scanners Logo"
+              className="w-full h-full object-cover scale-[1.06]"
+            />
           </div>
           <span className="font-extrabold text-slate-900 dark:text-white text-xs tracking-tight font-sans truncate">Crypto Scanners</span>
         </div>
         <div className="flex items-center gap-1 shrink-0">
+          {!firebaseUser && (
+            <button
+              type="button"
+              id="mobile-signup-btn"
+              onClick={() => openAuthModal('register')}
+              className="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-black text-[10px] font-bold transition whitespace-nowrap"
+            >
+              {lang === 'ar' ? 'إنشاء حساب' : lang === 'fr' ? 'Créer' : 'Sign Up'}
+            </button>
+          )}
           <button
             type="button"
             id="mobile-theme-toggle"
@@ -1758,8 +1998,12 @@ export default function App() {
               className="flex items-center gap-2 min-w-0 text-start"
               title="Crypto Scanners"
             >
-              <div className="w-6 h-6 lg:w-8 lg:h-8 rounded-md lg:rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center shrink-0">
-                <span className="text-emerald-600 dark:text-emerald-400 font-bold text-xs lg:text-base">▲</span>
+              <div className="w-6 h-6 lg:w-8 lg:h-8 rounded-md lg:rounded-lg overflow-hidden border border-slate-200/80 dark:border-white/10 bg-white flex items-center justify-center shrink-0 shadow-xs">
+                <img
+                  src={APP_LOGO_URL}
+                  alt="Crypto Scanners Logo"
+                  className="w-full h-full object-cover scale-[1.06]"
+                />
               </div>
               {!isSidebarCollapsed && (
                 <span className="font-extrabold text-slate-900 dark:text-white text-xs lg:text-sm tracking-tight whitespace-nowrap truncate">
@@ -2213,18 +2457,19 @@ export default function App() {
                 type="button"
                 onClick={handleSignOut}
                 className="p-1.5 lg:p-2 hover:bg-red-500/10 text-slate-500 dark:text-zinc-500 hover:text-red-500 dark:hover:text-red-400 rounded-lg transition shrink-0"
-                title="Sign Out"
+                title={lang === 'ar' ? 'تسجيل الخروج' : 'Sign Out'}
               >
                 <LogOut className="w-3.5 h-3.5 lg:w-4 lg:h-4" />
               </button>
             ) : (
               <button
                 type="button"
-                onClick={() => { setAuthMode('login'); setShowAuthModal(true); setIsSidebarOpen(false); }}
-                className="p-1.5 lg:p-2 hover:bg-emerald-500/10 text-slate-500 dark:text-zinc-500 hover:text-emerald-600 dark:hover:text-emerald-400 rounded-lg transition shrink-0"
-                title="Log In"
+                id="sidebar-signup-btn"
+                onClick={() => { openAuthModal('register'); setIsSidebarOpen(false); }}
+                className="px-2 py-1 lg:px-2.5 lg:py-1.5 bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-black rounded-lg text-[10px] font-bold transition shrink-0 whitespace-nowrap"
+                title={lang === 'ar' ? 'إنشاء حساب' : 'Create Account'}
               >
-                <User className="w-3.5 h-3.5 lg:w-4 lg:h-4" />
+                {lang === 'ar' ? 'إنشاء حساب' : lang === 'fr' ? 'Créer' : 'Sign Up'}
               </button>
             )
           )}
@@ -2494,8 +2739,14 @@ export default function App() {
               {/* Header Title Area */}
               <div className="flex flex-wrap justify-between items-end gap-2 sm:gap-3">
                 <div className="min-w-0">
-                  <h1 className="text-base sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-1.5 sm:gap-2">
-                    <Zap className="w-4 h-4 sm:w-6 sm:h-6 text-emerald-600 dark:text-emerald-400 fill-emerald-500/20 dark:fill-emerald-400/20 shrink-0" />
+                  <h1 className="text-base sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-1.5 sm:gap-2.5">
+                    <span className="inline-flex w-6 h-6 sm:w-8 sm:h-8 rounded-md sm:rounded-lg overflow-hidden border border-slate-200/80 dark:border-white/10 bg-white items-center justify-center shrink-0 shadow-xs">
+                      <img
+                        src={APP_LOGO_URL}
+                        alt="Crypto Scanners Logo"
+                        className="w-full h-full object-cover scale-[1.06]"
+                      />
+                    </span>
                     {activeSidebarTab === 'watchlist' ? 'Saved Watchlist' : activeSidebarTab === 'smart-money' ? 'Smart Money Signals' : 'Live Signals'}
                   </h1>
                   <div className="text-slate-500 dark:text-zinc-500 text-[10px] sm:text-xs mt-1 sm:mt-1.5 font-mono flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -2676,6 +2927,89 @@ export default function App() {
                         </span>
                       )}
                     </span>
+
+                    {/* 15-Minute High Signal (+80) Recharts Sparkline */}
+                    {highSignalSparklineData.length > 0 && (
+                      <div
+                        data-testid="high-signals-sparkline"
+                        onClick={(e) => e.stopPropagation()}
+                        className="mt-1.5 sm:mt-2 pt-1.5 border-t border-slate-200/70 dark:border-[#141824]/90"
+                      >
+                        <div className="flex items-center justify-between text-[8px] sm:text-[9px] font-mono text-slate-500 dark:text-zinc-500 mb-0.5">
+                          <span className="uppercase tracking-wider">
+                            {lang === 'ar' ? 'زخم 15 دقيقة (+80)' : lang === 'fr' ? 'Tendance 15m (+80)' : '15m Score Trend'}
+                          </span>
+                          <span className="text-emerald-600 dark:text-emerald-400 font-bold tabular-nums">
+                            {highSignalSparklineData[highSignalSparklineData.length - 1]?.avgScore.toFixed(1)} avg · {highSignalSparklineData[highSignalSparklineData.length - 1]?.maxScore} max
+                          </span>
+                        </div>
+                        <div className="w-full h-9 sm:h-11">
+                          <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={36}>
+                            <ComposedChart data={highSignalSparklineData} margin={{ top: 2, right: 2, left: 2, bottom: 1 }}>
+                              <defs>
+                                <linearGradient id="highSignalSparkGrad" x1="0" y1="0" x2="0" y2="1">
+                                  <stop
+                                    offset="0%"
+                                    stopColor={highScoreTrend.direction === 'down' ? '#ef4444' : '#10b981'}
+                                    stopOpacity={0.35}
+                                  />
+                                  <stop
+                                    offset="100%"
+                                    stopColor={highScoreTrend.direction === 'down' ? '#ef4444' : '#10b981'}
+                                    stopOpacity={0.02}
+                                  />
+                                </linearGradient>
+                              </defs>
+                              <XAxis dataKey="ts" type="number" domain={['dataMin', 'dataMax']} hide />
+                              <YAxis domain={highSignalSparkDomain} hide />
+                              <Tooltip
+                                isAnimationActive={false}
+                                content={({ active, payload }) => {
+                                  if (!active || !payload || payload.length === 0) return null;
+                                  const pt = payload[0]?.payload as HighSignal15mPoint | undefined;
+                                  if (!pt) return null;
+                                  const timeStr = new Date(pt.ts).toLocaleTimeString([], {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                    second: '2-digit',
+                                  });
+                                  return (
+                                    <div className="bg-white/95 dark:bg-[#08090E]/95 border border-emerald-500/35 rounded-lg px-2 py-1.5 shadow-lg text-[9px] font-mono leading-tight backdrop-blur-xs">
+                                      <div className="text-slate-500 dark:text-zinc-400 mb-0.5">{timeStr}</div>
+                                      <div className="text-emerald-600 dark:text-emerald-400 font-bold">
+                                        {lang === 'ar' ? 'المتوسط:' : 'Avg:'} {pt.avgScore.toFixed(1)}
+                                      </div>
+                                      <div className="text-slate-700 dark:text-zinc-300">
+                                        {lang === 'ar' ? 'الأعلى:' : 'Peak:'} {pt.maxScore} · {pt.count} {lang === 'ar' ? 'عملة' : 'tokens'}
+                                      </div>
+                                    </div>
+                                  );
+                                }}
+                              />
+                              <Area
+                                type="monotone"
+                                dataKey="avgScore"
+                                stroke={highScoreTrend.direction === 'down' ? '#ef4444' : '#10b981'}
+                                strokeWidth={1.75}
+                                fill="url(#highSignalSparkGrad)"
+                                isAnimationActive={false}
+                                dot={false}
+                                activeDot={{ r: 2.5, strokeWidth: 1 }}
+                              />
+                              <Line
+                                type="monotone"
+                                dataKey="maxScore"
+                                stroke={theme === 'dark' ? 'rgba(52,211,153,0.45)' : 'rgba(5,150,105,0.4)'}
+                                strokeWidth={1}
+                                strokeDasharray="2 2"
+                                dot={false}
+                                isAnimationActive={false}
+                              />
+                            </ComposedChart>
+                          </ResponsiveContainer>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -3301,12 +3635,22 @@ export default function App() {
                     </button>
                   </div>
                 ) : (
-                  <button 
-                    onClick={() => { setAuthMode('login'); setShowAuthModal(true); }}
-                    className="w-full bg-slate-100 hover:bg-slate-200 dark:bg-zinc-900 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-300 py-2.5 sm:py-3 rounded-xl text-[11px] sm:text-xs font-mono font-bold transition border border-slate-300 dark:border-zinc-800"
-                  >
-                    Please {t.loginButton} to Track Referrals
-                  </button>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openAuthModal('register')}
+                      className="flex-1 bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-black py-2.5 sm:py-3 rounded-xl text-[11px] sm:text-xs font-mono font-bold transition"
+                    >
+                      {lang === 'ar' ? 'إنشاء حساب لتتبع الإحالات' : 'Create Account to Track Referrals'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openAuthModal('login')}
+                      className="sm:w-auto px-4 bg-slate-100 hover:bg-slate-200 dark:bg-zinc-900 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-300 py-2.5 sm:py-3 rounded-xl text-[11px] sm:text-xs font-mono font-bold transition border border-slate-300 dark:border-zinc-800"
+                    >
+                      {t.loginButton}
+                    </button>
+                  </div>
                 )}
               </div>
             </motion.div>
@@ -3374,18 +3718,27 @@ export default function App() {
                         ? 'سجّل الدخول أو ادخل كضيف لحفظ تنبيهاتك ومزامنتها عبر Firestore.'
                         : 'Sign in or enter as a Guest to save and monitor price alerts in Firestore.'}
                     </div>
-                    <div className="flex items-center gap-1.5 sm:gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                       <button
-                        onClick={signInAnonymously}
+                        type="button"
+                        onClick={() => openAuthModal('register')}
                         className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-black text-[11px] sm:text-xs font-bold transition"
                       >
-                        {lang === 'ar' ? 'دخول ضيف فوري' : 'Instant Guest Access'}
+                        {lang === 'ar' ? 'إنشاء حساب' : 'Create Account'}
                       </button>
                       <button
-                        onClick={() => { setAuthMode('login'); setShowAuthModal(true); }}
+                        type="button"
+                        onClick={() => openAuthModal('login')}
                         className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#121622] border border-slate-300 dark:border-[#242C44] text-slate-800 dark:text-zinc-200 dark:hover:text-white text-[11px] sm:text-xs font-bold transition"
                       >
                         {t.loginButton}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleGoogleAuth}
+                        className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg bg-white hover:bg-slate-50 dark:bg-[#0C0E14] dark:hover:bg-[#161924] border border-slate-300 dark:border-[#242C44] text-slate-800 dark:text-zinc-200 text-[11px] sm:text-xs font-bold transition"
+                      >
+                        Google
                       </button>
                     </div>
                   </div>
@@ -3822,14 +4175,49 @@ export default function App() {
               className="max-w-2xl mx-auto space-y-4 sm:space-y-6"
             >
               <div className="bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#141824] rounded-xl sm:rounded-2xl p-3.5 sm:p-6 shadow-sm dark:shadow-2xl">
-                <div className="flex items-center gap-3 sm:gap-4 border-b border-slate-200 dark:border-[#141824] pb-3.5 sm:pb-4 mb-4 sm:mb-6">
-                  <div className="w-11 h-11 sm:w-14 sm:h-14 bg-emerald-500/10 border border-emerald-500/35 rounded-full flex items-center justify-center text-emerald-600 dark:text-emerald-400 text-lg sm:text-xl font-extrabold font-sans shrink-0">
-                    {user?.email ? user.email.slice(0, 1).toUpperCase() : 'G'}
+                <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 border-b border-slate-200 dark:border-[#141824] pb-3.5 sm:pb-4 mb-4 sm:mb-6">
+                  <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+                    <div className="w-11 h-11 sm:w-14 sm:h-14 bg-emerald-500/10 border border-emerald-500/35 rounded-full flex items-center justify-center text-emerald-600 dark:text-emerald-400 text-lg sm:text-xl font-extrabold font-sans shrink-0">
+                      {user?.email ? user.email.slice(0, 1).toUpperCase() : 'G'}
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white truncate">{user?.email ? user.email.split('@')[0] : (lang === 'ar' ? 'مستخدم زائر' : 'Guest Terminal User')}</h3>
+                      <p className="text-[11px] sm:text-xs text-slate-500 dark:text-zinc-500 font-mono mt-0.5 truncate">{user?.email || (lang === 'ar' ? 'غير مسجّل الدخول' : 'not signed in')}</p>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white truncate">{user?.email ? user.email.split('@')[0] : 'Guest Terminal User'}</h3>
-                    <p className="text-[11px] sm:text-xs text-slate-500 dark:text-zinc-500 font-mono mt-0.5 truncate">{user?.email || 'anonymous guest account'}</p>
-                  </div>
+                  {!firebaseUser ? (
+                    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openAuthModal('register')}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-black text-[11px] sm:text-xs font-bold transition"
+                      >
+                        {lang === 'ar' ? 'إنشاء حساب' : 'Create Account'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openAuthModal('login')}
+                        className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#121622] border border-slate-300 dark:border-[#242C44] text-slate-800 dark:text-zinc-200 text-[11px] sm:text-xs font-bold transition"
+                      >
+                        {t.loginButton}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleGoogleAuth}
+                        className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 dark:bg-[#0C0E14] dark:hover:bg-[#161924] border border-slate-300 dark:border-[#242C44] text-slate-800 dark:text-zinc-200 text-[11px] sm:text-xs font-bold transition"
+                      >
+                        Google
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleSignOut}
+                      className="px-3 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/25 text-[11px] sm:text-xs font-bold transition"
+                    >
+                      {t.logoutButton}
+                    </button>
+                  )}
                 </div>
 
                 <div className="space-y-2.5 sm:space-y-4 font-mono text-[11px] sm:text-xs">
@@ -4978,88 +5366,169 @@ export default function App() {
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#1C2030] rounded-xl sm:rounded-2xl p-4 sm:p-6 max-w-sm w-full relative shadow-2xl font-mono text-[11px] sm:text-xs"
+              className="bg-white dark:bg-[#08090E] border border-slate-200 dark:border-[#1C2030] rounded-xl sm:rounded-2xl p-4 sm:p-6 max-w-sm w-full relative shadow-2xl font-sans text-[11px] sm:text-xs"
             >
               <button 
+                type="button"
                 onClick={() => setShowAuthModal(false)}
-                className="absolute right-3.5 top-3.5 sm:right-4 sm:top-4 text-slate-500 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-white text-lg font-mono"
+                className="absolute ltr:right-3.5 rtl:left-3.5 top-3.5 sm:ltr:right-4 sm:rtl:left-4 sm:top-4 text-slate-500 dark:text-zinc-500 hover:text-slate-900 dark:hover:text-white text-lg font-mono"
+                aria-label="Close"
               >
                 ×
               </button>
               
-              <div className="flex items-center gap-2 sm:gap-2.5 mb-4 sm:mb-6">
-                <div className="p-1.5 sm:p-2 bg-emerald-500/10 border border-emerald-500/25 rounded-xl text-emerald-600 dark:text-emerald-400">
-                  <User className="w-4 h-4 sm:w-5 sm:h-5" />
+              <div className="flex items-center gap-2 sm:gap-2.5 mb-3.5 sm:mb-4">
+                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl overflow-hidden border border-slate-200/80 dark:border-white/10 bg-white flex items-center justify-center shrink-0 shadow-xs">
+                  <img
+                    src={APP_LOGO_URL}
+                    alt="Crypto Scanners Logo"
+                    className="w-full h-full object-cover scale-[1.06]"
+                  />
                 </div>
                 <div>
-                  <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">Connect Terminal</h3>
-                  <p className="text-[9.5px] sm:text-[10px] text-slate-500 dark:text-zinc-500">DeFi Network Identity Authenticator</p>
+                  <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                    {authMode === 'register'
+                      ? (lang === 'ar' ? 'إنشاء حساب جديد' : lang === 'fr' ? 'Créer un compte' : 'Create Account')
+                      : (lang === 'ar' ? 'تسجيل الدخول' : lang === 'fr' ? 'Connexion' : 'Sign In')}
+                  </h3>
+                  <p className="text-[10px] text-slate-500 dark:text-zinc-500">
+                    {lang === 'ar'
+                      ? 'احفظ قائمة المتابعة والتنبيهات في حسابك'
+                      : 'Sync your watchlist, referrals & price alerts'}
+                  </p>
                 </div>
               </div>
 
+              {/* Mode Switcher Tabs */}
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] mb-3.5 sm:mb-4">
+                <button
+                  type="button"
+                  onClick={() => { setAuthMode('register'); setAuthError(''); }}
+                  className={`py-1.5 rounded-lg text-[11px] font-bold transition ${
+                    authMode === 'register'
+                      ? 'bg-emerald-600 dark:bg-emerald-500 text-white dark:text-black shadow-xs'
+                      : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {lang === 'ar' ? 'إنشاء حساب' : lang === 'fr' ? 'Inscription' : 'Create Account'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setAuthMode('login'); setAuthError(''); }}
+                  className={`py-1.5 rounded-lg text-[11px] font-bold transition ${
+                    authMode === 'login'
+                      ? 'bg-emerald-600 dark:bg-emerald-500 text-white dark:text-black shadow-xs'
+                      : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {lang === 'ar' ? 'تسجيل الدخول' : lang === 'fr' ? 'Connexion' : 'Sign In'}
+                </button>
+              </div>
+
               {authError && (
-                <div className="bg-red-500/10 border border-red-500/25 rounded-lg p-2.5 sm:p-3 text-red-700 dark:text-red-400 mb-3 sm:mb-4 flex items-start gap-2">
+                <div className="bg-red-500/10 border border-red-500/25 rounded-lg p-2.5 sm:p-3 text-red-700 dark:text-red-400 mb-3 sm:mb-4 flex items-start gap-2 text-[11px] leading-relaxed">
                   <AlertCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 mt-0.5" />
                   <span>{authError}</span>
                 </div>
               )}
 
-              <form onSubmit={handleAuth} className="space-y-3 sm:space-y-4">
+              {/* Google Quick Sign Up / Sign In */}
+              <button
+                type="button"
+                disabled={isAuthSubmitting}
+                onClick={handleGoogleAuth}
+                className="w-full flex items-center justify-center gap-2 py-2 sm:py-2.5 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 dark:bg-[#0C0E14] dark:hover:bg-[#141824] border border-slate-300 dark:border-[#242C44] text-slate-900 dark:text-white font-bold text-xs transition mb-3 disabled:opacity-50"
+              >
+                <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+                  <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/>
+                  <path fill="#34A853" d="M12 24c3.3 0 6.08-1.09 8.11-2.96l-3.88-3.05c-1.1.74-2.51 1.18-4.23 1.18-3.25 0-6-2.2-6.98-5.15H1.01v3.14C3.05 21.21 7.21 24 12 24z"/>
+                  <path fill="#FBBC05" d="M5.02 14.02c-.25-.74-.39-1.54-.39-2.36 0-.82.14-1.62.39-2.36V6.16H1.01C.37 7.44 0 8.88 0 11.66s.37 4.22 1.01 5.5l4.01-3.14z"/>
+                  <path fill="#EA4335" d="M12 4.75c1.79 0 3.4.62 4.67 1.82l3.5-3.5C18.07 1.19 15.29 0 12 0 7.21 0 3.05 2.79 1.01 6.84l4.01 3.14c.98-2.95 3.73-5.23 6.98-5.23z"/>
+                </svg>
+                <span>
+                  {lang === 'ar'
+                    ? (authMode === 'register' ? 'إنشاء حساب عبر Google' : 'المتابعة عبر Google')
+                    : (authMode === 'register' ? 'Sign Up with Google' : 'Continue with Google')}
+                </span>
+              </button>
+
+              <div className="relative flex items-center my-3">
+                <div className="flex-grow border-t border-slate-200 dark:border-[#141824]"></div>
+                <span className="px-2.5 text-[10px] text-slate-400 dark:text-zinc-500 font-mono">
+                  {lang === 'ar' ? 'أو بالبريد الإلكتروني' : 'OR WITH EMAIL'}
+                </span>
+                <div className="flex-grow border-t border-slate-200 dark:border-[#141824]"></div>
+              </div>
+
+              <form onSubmit={handleAuth} className="space-y-2.5 sm:space-y-3">
                 <div>
-                  <label className="text-slate-500 dark:text-zinc-500 block mb-1 text-[10px] sm:text-[11px]">EMAIL ADDRESS</label>
+                  <label className="text-slate-600 dark:text-zinc-400 block mb-1 text-[10px] sm:text-[11px] font-semibold">
+                    {lang === 'ar' ? 'البريد الإلكتروني' : 'EMAIL ADDRESS'}
+                  </label>
                   <input 
                     type="email" 
                     required
                     value={authEmail}
                     onChange={(e) => setAuthEmail(e.target.value)}
-                    placeholder="e.g. trader@alpha.com"
-                    className="w-full bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] focus:border-emerald-500 dark:focus:border-emerald-400 rounded-lg py-2 px-2.5 sm:py-2.5 sm:px-3 text-slate-900 dark:text-white focus:outline-none placeholder:text-slate-400 dark:placeholder:text-zinc-700"
+                    placeholder="name@example.com"
+                    className="w-full bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] focus:border-emerald-500 dark:focus:border-emerald-400 rounded-lg py-2 px-2.5 sm:py-2.5 sm:px-3 text-slate-900 dark:text-white focus:outline-none placeholder:text-slate-400 dark:placeholder:text-zinc-700 font-mono"
                   />
                 </div>
 
                 <div>
-                  <label className="text-slate-500 dark:text-zinc-500 block mb-1 text-[10px] sm:text-[11px]">SECURITY PASSWORD</label>
+                  <label className="text-slate-600 dark:text-zinc-400 block mb-1 text-[10px] sm:text-[11px] font-semibold">
+                    {lang === 'ar' ? 'كلمة المرور (6 أحرف فأكثر)' : 'PASSWORD (MIN 6 CHARS)'}
+                  </label>
                   <input 
                     type="password" 
                     required
+                    minLength={6}
                     value={authPassword}
                     onChange={(e) => setAuthPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] focus:border-emerald-500 dark:focus:border-emerald-400 rounded-lg py-2 px-2.5 sm:py-2.5 sm:px-3 text-slate-900 dark:text-white focus:outline-none placeholder:text-slate-400 dark:placeholder:text-zinc-700"
+                    className="w-full bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] focus:border-emerald-500 dark:focus:border-emerald-400 rounded-lg py-2 px-2.5 sm:py-2.5 sm:px-3 text-slate-900 dark:text-white focus:outline-none placeholder:text-slate-400 dark:placeholder:text-zinc-700 font-mono"
                   />
                 </div>
 
+                {authMode === 'register' && (
+                  <div>
+                    <label className="text-slate-600 dark:text-zinc-400 block mb-1 text-[10px] sm:text-[11px] font-semibold">
+                      {lang === 'ar' ? 'تأكيد كلمة المرور' : 'CONFIRM PASSWORD'}
+                    </label>
+                    <input 
+                      type="password" 
+                      required
+                      minLength={6}
+                      value={authConfirmPassword}
+                      onChange={(e) => setAuthConfirmPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full bg-slate-50 dark:bg-[#0C0E14] border border-slate-200 dark:border-[#1C2030] focus:border-emerald-500 dark:focus:border-emerald-400 rounded-lg py-2 px-2.5 sm:py-2.5 sm:px-3 text-slate-900 dark:text-white focus:outline-none placeholder:text-slate-400 dark:placeholder:text-zinc-700 font-mono"
+                    />
+                  </div>
+                )}
+
                 <button 
                   type="submit"
-                  className="w-full bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-black py-2 sm:py-2.5 rounded-xl font-bold transition shadow-lg"
+                  disabled={isAuthSubmitting}
+                  className="w-full bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-black py-2 sm:py-2.5 rounded-xl font-bold transition shadow-lg disabled:opacity-50"
                 >
-                  {authMode === 'login' ? 'ESTABLISH SECURE LINK' : 'PROVISION NEW IDENTITY'}
+                  {isAuthSubmitting
+                    ? (lang === 'ar' ? 'جارٍ المعالجة...' : 'Please wait...')
+                    : authMode === 'register'
+                    ? (lang === 'ar' ? 'إنشاء الحساب الآن' : lang === 'fr' ? 'Créer le compte' : 'CREATE ACCOUNT')
+                    : (lang === 'ar' ? 'تسجيل الدخول' : lang === 'fr' ? 'Se connecter' : 'SIGN IN')}
                 </button>
               </form>
 
-              <div className="mt-3.5 sm:mt-4 text-center text-slate-500 dark:text-zinc-500">
-                {authMode === 'login' ? (
-                  <p>
-                    New terminal trader?{" "}
-                    <button onClick={() => setAuthMode('register')} className="text-emerald-600 dark:text-emerald-400 underline font-bold">
-                      Provision identity
-                    </button>
-                  </p>
-                ) : (
-                  <p>
-                    Have credentials?{" "}
-                    <button onClick={() => setAuthMode('login')} className="text-emerald-600 dark:text-emerald-400 underline font-bold">
-                      Sign In here
-                    </button>
-                  </p>
-                )}
-
-                <div className="border-t border-slate-200 dark:border-[#141824] pt-3 sm:pt-4 mt-3 sm:mt-4">
+              <div className="mt-3 sm:mt-4 text-center text-slate-500 dark:text-zinc-500">
+                <div className="border-t border-slate-200 dark:border-[#141824] pt-2.5 sm:pt-3 mt-2.5 sm:mt-3">
                   <button 
+                    type="button"
+                    disabled={isAuthSubmitting}
                     onClick={signInAnonymously}
-                    className="w-full bg-slate-50 hover:bg-slate-100 dark:bg-[#0C0E14] dark:hover:bg-[#161924] text-slate-600 dark:text-zinc-400 hover:text-emerald-600 dark:hover:text-emerald-400 py-2 sm:py-2.5 rounded-xl text-[10px] border border-slate-200 dark:border-[#1C2030] transition"
+                    className="w-full bg-slate-50 hover:bg-slate-100 dark:bg-[#0C0E14] dark:hover:bg-[#161924] text-slate-600 dark:text-zinc-400 hover:text-emerald-600 dark:hover:text-emerald-400 py-2 rounded-xl text-[10px] border border-slate-200 dark:border-[#1C2030] transition disabled:opacity-50"
                   >
-                    🚀 CONNECT INSTANT GUEST SHELL
+                    {lang === 'ar' ? 'دخول سريع كضيف (مؤقت)' : 'Instant Guest Access'}
                   </button>
                 </div>
               </div>
@@ -5130,16 +5599,28 @@ export default function App() {
                   <div className="mb-3.5 sm:mb-4 bg-amber-500/10 dark:bg-amber-950/25 border border-amber-500/35 rounded-xl p-2.5 sm:p-3 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[10px] sm:text-[11px] text-amber-700 dark:text-amber-300">
                       {lang === 'ar'
-                        ? 'سجّل كضيف أو بحسابك لحفظ التنبيهات في Firestore.'
-                        : 'Sign in or use Guest access to save alerts to Firestore.'}
+                        ? 'أنشئ حساباً أو سجّل الدخول لحفظ التنبيهات في Firestore.'
+                        : 'Create an account or sign in to save alerts to Firestore.'}
                     </span>
-                    <button
-                      type="button"
-                      onClick={signInAnonymously}
-                      className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-black text-[10px] font-bold transition"
-                    >
-                      {lang === 'ar' ? 'دخول ضيف فوري' : 'Instant Guest'}
-                    </button>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowHighSignalAlertModal(false);
+                          openAuthModal('register');
+                        }}
+                        className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-black text-[10px] font-bold transition"
+                      >
+                        {lang === 'ar' ? 'إنشاء حساب' : 'Create Account'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleGoogleAuth}
+                        className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg bg-white dark:bg-[#0C0E14] border border-slate-300 dark:border-[#242C44] text-slate-800 dark:text-zinc-200 hover:border-emerald-500/40 text-[10px] font-bold transition"
+                      >
+                        Google
+                      </button>
+                    </div>
                   </div>
                 )}
 

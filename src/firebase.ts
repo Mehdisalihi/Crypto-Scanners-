@@ -1,22 +1,23 @@
 import { initializeApp, getApps, getApp } from "firebase/app";
-import { getAuth, signInAnonymously } from "firebase/auth";
-import { initializeFirestore, getFirestore, doc, getDocFromServer } from "firebase/firestore";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signInAnonymously } from "firebase/auth";
+import { initializeFirestore, getFirestore, doc, getDocFromServer, type FirestoreSettings } from "firebase/firestore";
 import firebaseConfig from "../firebase-applet-config.json";
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
 export const auth = getAuth(app);
+export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
 export const db = (() => {
   try {
     return initializeFirestore(
       app,
       {
-        experimentalForceLongPolling: true,
-        experimentalLongPollingOptions: {
-          timeoutSeconds: 20,
-        },
+        experimentalAutoDetectLongPolling: true,
+        useFetchStreams: false,
         ignoreUndefinedProperties: true,
-      },
+      } as FirestoreSettings,
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
@@ -24,7 +25,7 @@ export const db = (() => {
   }
 })();
 
-export { signInAnonymously };
+export { signInWithPopup, signInAnonymously };
 
 export enum OperationType {
   CREATE = 'create',

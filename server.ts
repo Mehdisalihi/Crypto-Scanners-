@@ -1,4 +1,5 @@
 import express from 'express';
+import { createServer as createHttpServer } from 'http';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
@@ -531,6 +532,16 @@ let initialDiscoveryDone = false;
 let latestNewToken: { symbol: string; name: string; chainId: string; pairAddress: string; discoveredAt: number } | null = null;
 let liveTokensCache: Array<{ pair: any; metrics: any }> = [];
 let engineTick = 0;
+
+interface HighSignalHistoryPoint {
+  ts: number;
+  avgScore: number;
+  maxScore: number;
+  minScore: number;
+  count: number;
+}
+let highSignalHistory15m: HighSignalHistoryPoint[] = [];
+let lastHighSignalSampleTs = 0;
 
 const sseClients = new Set<express.Response>();
 
@@ -1258,6 +1269,31 @@ function rebuildLiveTokensCache() {
     if (b.metrics.score !== a.metrics.score) return b.metrics.score - a.metrics.score;
     return (b.pair.volume?.h24 || 0) - (a.pair.volume?.h24 || 0);
   });
+
+  // Record 15-minute rolling score telemetry for all tokens with score >= 80
+  const highSignals = liveTokensCache.filter((t) => (t.metrics?.score || 0) >= 80);
+  if (highSignals.length > 0) {
+    const scores = highSignals.map((t) => Number(t.metrics.score) || 0);
+    const avgScore = Number((scores.reduce((sum, s) => sum + s, 0) / scores.length).toFixed(2));
+    const maxScore = Math.max(...scores);
+    const minScore = Math.min(...scores);
+    const count = scores.length;
+    const prev = highSignalHistory15m[highSignalHistory15m.length - 1];
+    const changed =
+      !prev ||
+      prev.avgScore !== avgScore ||
+      prev.maxScore !== maxScore ||
+      prev.count !== count;
+
+    if (changed || now - lastHighSignalSampleTs >= 5000) {
+      lastHighSignalSampleTs = now;
+      const cutoff = now - 15 * 60 * 1000;
+      highSignalHistory15m = [
+        ...highSignalHistory15m.filter((pt) => pt.ts >= cutoff),
+        { ts: now, avgScore, maxScore, minScore, count },
+      ].slice(-180);
+    }
+  }
 }
 
 async function refreshGlobalIndices1s() {
@@ -1553,6 +1589,7 @@ function broadcastLiveSnapshot() {
     newTokensCount,
     cexCatalogSize: cexCatalogMap.size,
     latestNewToken,
+    highSignalHistory15m,
   });
   const frame = `data: ${payload}\n\n`;
   for (const client of sseClients) {
@@ -1654,6 +1691,7 @@ app.get('/api/trending', async (req, res) => {
       newTokensCount: liveTokensCache.filter((t) => t.pair?.isNewDiscovery).length,
       cexCatalogSize: cexCatalogMap.size,
       latestNewToken,
+      highSignalHistory15m,
     });
   } catch (error) {
     console.error("Trending error:", error);
@@ -1708,6 +1746,7 @@ app.get('/api/live-stream', (req, res) => {
     newTokensCount: liveTokensCache.filter((t) => t.pair?.isNewDiscovery).length,
     cexCatalogSize: cexCatalogMap.size,
     latestNewToken,
+    highSignalHistory15m,
   });
   res.write(`data: ${initialPayload}\n\n`);
 
@@ -1812,9 +1851,31 @@ Provide:
 
 // Vite server integration
 async function startServer() {
+  const httpServer = createHttpServer(app);
+
   if (process.env.NODE_ENV !== "production") {
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: hmrDisabled ? false : { server: httpServer },
+        ...(hmrDisabled ? { ws: false } : {}),
+      },
+      plugins: hmrDisabled
+        ? [
+            {
+              name: 'disable-hmr-ws-client',
+              transform(code, id) {
+                if (id.includes('vite/dist/client/client.mjs')) {
+                  return code.replace(
+                    'transport.connect(createHMRHandler(handleMessage));',
+                    '/* HMR disabled */'
+                  );
+                }
+              },
+            },
+          ]
+        : [],
       appType: "spa",
     });
     app.use(vite.middlewares);
@@ -1826,7 +1887,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
+  httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on http://localhost:${PORT}`);
   });
 }
